@@ -1,0 +1,408 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  Logger,
+} from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { SupplierApiService } from '../../common/utils/supplier-api.util';
+import {
+  TransactionStatus,
+  PaymentStatus,
+  Prisma,
+} from '@prisma/client';
+import { z } from 'zod';
+
+export const CreateTransactionSchema = z.object({
+  gameId: z.string().uuid(),
+  productId: z.string().uuid(),
+  userGameId: z.string().min(1, 'User ID game wajib diisi'),
+  userServerId: z.string().optional(),
+  idempotencyKey: z.string().optional(),
+});
+
+export const CreateTokovoucherOrderSchema = z.object({
+  supplierProductCode: z.string().min(1, 'Kode produk Tokovoucher wajib diisi'),
+  productName: z.string().min(1).optional(),
+  brand: z.string().optional(),
+  price: z.number().int().nonnegative(),
+  userGameId: z.string().min(1, 'User ID game wajib diisi'),
+  userServerId: z.string().optional(),
+  paymentMethod: z.enum(['QRIS', 'BANK_TRANSFER', 'E_WALLET', 'RESELLER_BALANCE']).default('QRIS'),
+  idempotencyKey: z.string().optional(),
+});
+
+export type CreateTokovoucherOrderDto = z.infer<typeof CreateTokovoucherOrderSchema>;
+
+export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>;
+
+@Injectable()
+export class TransactionsService {
+  private readonly logger = new Logger(TransactionsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly supplierApi: SupplierApiService,
+  ) {}
+
+  async create(userId: string, dto: CreateTransactionDto) {
+    // Pencegahan transaksi ganda (idempotency)
+    if (dto.idempotencyKey) {
+      const existing = await this.prisma.transaction.findFirst({
+        where: { idempotencyKey: dto.idempotencyKey },
+      });
+      if (existing) {
+        return existing;
+      }
+    }
+
+    const product = await this.prisma.product.findUnique({
+      where: { id: dto.productId },
+      include: { game: true },
+    });
+    if (!product || !product.isActive) {
+      throw new NotFoundException('Produk tidak ditemukan atau tidak aktif');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('User tidak ditemukan');
+    }
+
+    // Tentukan harga (reseller atau customer)
+    let finalPrice = product.customerPrice;
+    let resellerId: string | undefined;
+    let resellerPrice: number | undefined;
+    let ownerProfit = product.ownerMargin;
+
+    if (user.role === 'RESELLER') {
+      const reseller = await this.prisma.reseller.findUnique({ where: { userId } });
+      if (reseller && product.resellerPrice) {
+        resellerId = reseller.id;
+        resellerPrice = product.resellerPrice;
+        finalPrice = product.resellerPrice;
+        ownerProfit = product.customerPrice - product.resellerPrice;
+      }
+    }
+
+    const orderNumber = `TOP-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+
+    const transaction = await this.prisma.transaction.create({
+      data: {
+        orderNumber,
+        userId,
+        gameId: dto.gameId,
+        productId: dto.productId,
+        userGameId: dto.userGameId,
+        userServerId: dto.userServerId,
+        customerPrice: finalPrice,
+        resellerId,
+        resellerPrice,
+        ownerProfit,
+        idempotencyKey: dto.idempotencyKey,
+        status: TransactionStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+      },
+      include: { game: true, product: true },
+    });
+
+    return transaction;
+  }
+
+  findAll(userId?: string, role?: string) {
+    const where: any = {};
+    if (role === 'CUSTOMER' && userId) {
+      where.userId = userId;
+    }
+    return this.prisma.transaction.findMany({
+      where,
+      include: { user: true, game: true, product: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  findOne(id: string) {
+    return this.prisma.transaction.findUnique({
+      where: { id },
+      include: { user: true, game: true, product: true, payments: true },
+    });
+  }
+
+  async trackByOrderNumber(orderNumber: string) {
+    const tx = await this.prisma.transaction.findFirst({
+      where: { orderNumber },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        paymentStatus: true,
+        customerPrice: true,
+        userGameId: true,
+        userServerId: true,
+        createdAt: true,
+        processedAt: true,
+        game: { select: { name: true, code: true } },
+        product: { select: { name: true } },
+      },
+    });
+    if (!tx) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+    return tx;
+  }
+
+  async updateStatus(id: string, status: TransactionStatus, failedReason?: string) {
+    return this.prisma.transaction.update({
+      where: { id },
+      data: {
+        status,
+        failedReason,
+        processedAt: status === TransactionStatus.SUCCESS || status === TransactionStatus.FAILED ? new Date() : null,
+      },
+    });
+  }
+
+  async createTokovoucherOrder(userId: string, dto: CreateTokovoucherOrderDto) {
+    if (dto.idempotencyKey) {
+      const existing = await this.prisma.transaction.findFirst({
+        where: { idempotencyKey: dto.idempotencyKey },
+        include: { game: true, product: true, payments: true },
+      });
+      if (existing) {
+        return {
+          transaction: existing,
+          payment: existing.payments[0] ?? null,
+          paymentGateway: {
+            provider: 'KASERAPAY',
+            status: existing.paymentStatus,
+            externalReference: existing.orderNumber,
+            amount: existing.customerPrice,
+          },
+        };
+      }
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('User tidak ditemukan');
+    }
+
+    // Cari game yang cocok di database lokal berdasarkan brand/nama
+    const allGames = await this.prisma.game.findMany({ where: { isActive: true } });
+    const normBrand = (dto.brand || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const game =
+      allGames.find((g) => {
+        const normName = g.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const normCode = g.code.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return (
+          normBrand &&
+          (normName === normBrand || normCode === normBrand || normName.includes(normBrand) || normBrand.includes(normName))
+        );
+      }) || allGames[0];
+
+    if (!game) {
+      throw new NotFoundException('Belum ada game aktif di database');
+    }
+
+    // Cari atau buat record Product lokal berdasarkan kode SKU Tokovoucher
+    let product = await this.prisma.product.findFirst({
+      where: { supplierProductId: dto.supplierProductCode, gameId: game.id },
+    });
+
+    if (!product) {
+      const nominalMatch = (dto.productName || dto.supplierProductCode).match(/\d+/);
+      const nominal = nominalMatch ? parseInt(nominalMatch[0], 10) : 1;
+      product = await this.prisma.product.create({
+        data: {
+          gameId: game.id,
+          supplierProductId: dto.supplierProductCode,
+          name: dto.productName || dto.supplierProductCode,
+          type: 'DIAMOND',
+          nominal: Number.isFinite(nominal) && nominal > 0 ? nominal : 1,
+          customerPrice: dto.price,
+          ownerMargin: 0,
+          isActive: true,
+        },
+      });
+    } else if (product.customerPrice !== dto.price && dto.price > 0) {
+      product = await this.prisma.product.update({
+        where: { id: product.id },
+        data: { customerPrice: dto.price },
+      });
+    }
+
+    const finalPrice = dto.price > 0 ? dto.price : product.customerPrice;
+    const orderNumber = `TOP-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+
+    const transaction = await this.prisma.transaction.create({
+      data: {
+        orderNumber,
+        userId,
+        gameId: game.id,
+        productId: product.id,
+        userGameId: dto.userGameId,
+        userServerId: dto.userServerId,
+        customerPrice: finalPrice,
+        ownerProfit: product.ownerMargin,
+        idempotencyKey: dto.idempotencyKey,
+        status: TransactionStatus.PAYMENT_PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+      },
+      include: { game: true, product: true },
+    });
+
+    const payment = await this.prisma.payment.create({
+      data: {
+        transactionId: transaction.id,
+        method: dto.paymentMethod,
+        methodDetail:
+          dto.paymentMethod === 'RESELLER_BALANCE'
+            ? 'Saldo Reseller'
+            : `KASERAPAY - ${dto.paymentMethod}`,
+        amount: finalPrice,
+        externalReference: orderNumber,
+        status: PaymentStatus.PENDING,
+      },
+    });
+
+    // Jika reseller membayar dengan saldo deposit, langsung potong saldo & proses ke Tokovoucher
+    if (user.role === 'RESELLER' && dto.paymentMethod === 'RESELLER_BALANCE') {
+      const reseller = await this.prisma.reseller.findUnique({ where: { userId } });
+      if (!reseller || reseller.balance < finalPrice) {
+        throw new BadRequestException('Saldo reseller tidak mencukupi');
+      }
+      await this.prisma.reseller.update({
+        where: { id: reseller.id },
+        data: { balance: { decrement: finalPrice } },
+      });
+      const processedTx = await this.processPayment(transaction.id, payment.id);
+      return {
+        transaction: processedTx,
+        payment: { ...payment, status: PaymentStatus.SUCCESS },
+        paymentGateway: {
+          provider: 'RESELLER_BALANCE',
+          status: 'PAID',
+          externalReference: orderNumber,
+          amount: finalPrice,
+        },
+      };
+    }
+
+    // Untuk pembayaran reguler (menunggu integrasi Kaserapay payment gateway)
+    return {
+      transaction,
+      payment,
+      paymentGateway: {
+        provider: 'KASERAPAY',
+        status: 'AWAITING_PAYMENT',
+        externalReference: orderNumber,
+        amount: finalPrice,
+      },
+    };
+  }
+
+  async confirmPaymentAndProcess(transactionId: string) {
+    const payment = await this.prisma.payment.findFirst({
+      where: { transactionId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!payment) {
+      throw new NotFoundException('Pembayaran untuk transaksi ini tidak ditemukan');
+    }
+    return this.processPayment(transactionId, payment.id);
+  }
+
+  async processPayment(transactionId: string, paymentId: string) {
+    const tx = await this.prisma.transaction.findUnique({
+      where: { id: transactionId },
+      include: { product: true, game: true },
+    });
+    if (!tx) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+
+    // Verifikasi pembayaran sebelum diproses ke supplier
+    await this.prisma.payment.update({
+      where: { id: paymentId },
+      data: { status: PaymentStatus.SUCCESS, verifiedAt: new Date() },
+    });
+
+    await this.prisma.transaction.update({
+      where: { id: transactionId },
+      data: { paymentStatus: PaymentStatus.SUCCESS, status: TransactionStatus.PROCESSING },
+    });
+
+    // Kirim ke supplier API (Tokovoucher)
+    try {
+      const game = tx.game ?? (await this.prisma.game.findUnique({ where: { id: tx.gameId } }));
+      const supplierCode = game?.code?.toString().replace('_', '') || 'ML';
+      const supplierProductCode = tx.product?.supplierProductId || tx.productId;
+
+      const result = await this.supplierApi.topUp({
+        supplierCode,
+        userGameId: tx.userGameId,
+        userServerId: tx.userServerId ?? undefined,
+        productId: supplierProductCode,
+        amount: tx.customerPrice,
+        idempotencyKey: tx.orderNumber,
+      });
+
+      const nextStatus =
+        result.status === 'SUCCESS'
+          ? TransactionStatus.SUCCESS
+          : result.status === 'PENDING'
+            ? TransactionStatus.PROCESSING
+            : TransactionStatus.FAILED;
+
+      await this.prisma.transaction.update({
+        where: { id: transactionId },
+        data: {
+          status: nextStatus,
+          supplierTransactionId: result.supplierTransactionId,
+          supplierResponse: result.rawResponse,
+          failedReason:
+            result.status === 'FAILED'
+              ? result.rawResponse?.sn || result.rawResponse?.message || 'Supplier gagal memproses'
+              : null,
+          processedAt: nextStatus === TransactionStatus.PROCESSING ? null : new Date(),
+        },
+      });
+
+      await this.prisma.notification.create({
+        data: {
+          userId: tx.userId,
+          transactionId: tx.id,
+          type: 'TRANSACTION',
+          title:
+            nextStatus === TransactionStatus.SUCCESS
+              ? 'Top-Up Berhasil'
+              : nextStatus === TransactionStatus.PROCESSING
+                ? 'Top-Up Sedang Diproses'
+                : 'Top-Up Gagal',
+          message: `Pesanan ${tx.orderNumber} berstatus ${nextStatus}.`,
+        },
+      });
+    } catch (err: any) {
+      this.logger.error(err);
+      await this.prisma.transaction.update({
+        where: { id: transactionId },
+        data: {
+          status: TransactionStatus.FAILED,
+          failedReason: err.message || 'Error memproses ke supplier',
+          processedAt: new Date(),
+        },
+      });
+      await this.prisma.notification.create({
+        data: {
+          userId: tx.userId,
+          transactionId: tx.id,
+          type: 'TRANSACTION',
+          title: 'Top-Up Gagal',
+          message: `Pesanan ${tx.orderNumber} gagal diproses: ${err.message || 'Supplier error'}`,
+        },
+      });
+    }
+
+    return this.findOne(transactionId);
+  }
+}

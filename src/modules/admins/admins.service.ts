@@ -1,0 +1,144 @@
+import {
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+
+@Injectable()
+export class AdminsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  findAllTransactions() {
+    return this.prisma.transaction.findMany({
+      include: { user: true, game: true, product: true, payments: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  findOneTransaction(id: string) {
+    return this.prisma.transaction.findUnique({
+      where: { id },
+      include: { user: true, game: true, product: true, payments: true },
+    });
+  }
+
+  async updateTransactionStatus(id: string, status: string, adminId: string) {
+    const tx = await this.prisma.transaction.findUnique({ where: { id } });
+    if (!tx) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+
+    return this.prisma.$transaction([
+      this.prisma.transaction.update({
+        where: { id },
+        data: { status: status as any },
+      }),
+      this.prisma.auditLog.create({
+        data: {
+          userId: adminId,
+          action: 'STATUS_CHANGE',
+          entity: 'Transaction',
+          entityId: id,
+          newValues: { status },
+        },
+      }),
+    ]);
+  }
+
+  findAllCustomers() {
+    return this.prisma.user.findMany({
+      where: { role: 'CUSTOMER' },
+      select: { id: true, email: true, name: true, phone: true, isActive: true, createdAt: true },
+    });
+  }
+
+  async handleComplaint(transactionId: string, message: string, adminId: string) {
+    const tx = await this.prisma.transaction.findUnique({ where: { id: transactionId } });
+    if (!tx) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+
+    return this.prisma.notification.create({
+      data: {
+        userId: tx.userId,
+        transactionId,
+        type: 'SYSTEM',
+        title: 'Komplain Diproses',
+        message: `Admin telah menerima komplain Anda: ${message}`,
+      },
+    });
+  }
+
+  async submitCustomerComplaint(dto: {
+    orderNumber?: string;
+    whatsapp?: string;
+    message: string;
+  }) {
+    const orderNumber = dto.orderNumber?.trim() || undefined;
+    const tx = orderNumber
+      ? await this.prisma.transaction.findFirst({ where: { orderNumber } })
+      : null;
+
+    return this.prisma.auditLog.create({
+      data: {
+        userId: tx?.userId ?? null,
+        action: 'CREATE',
+        entity: 'Complaint',
+        entityId: tx?.id ?? orderNumber ?? null,
+        newValues: {
+          orderNumber: orderNumber || '-',
+          whatsapp: dto.whatsapp?.trim() || '-',
+          message: dto.message.trim(),
+          status: 'OPEN',
+          reply: null,
+        },
+      },
+    });
+  }
+
+  async listComplaints() {
+    return this.prisma.auditLog.findMany({
+      where: { entity: 'Complaint' },
+      include: {
+        user: { select: { id: true, name: true, email: true, phone: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async replyComplaint(id: string, reply: string, adminId: string) {
+    const log = await this.prisma.auditLog.findUnique({ where: { id } });
+    if (!log || log.entity !== 'Complaint') {
+      throw new NotFoundException('Tiket komplain tidak ditemukan');
+    }
+
+    const prev = (log.newValues as Record<string, any>) || {};
+    const updated = await this.prisma.auditLog.update({
+      where: { id },
+      data: {
+        newValues: {
+          ...prev,
+          status: 'RESOLVED',
+          reply: reply.trim(),
+          repliedBy: adminId,
+          repliedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    if (log.userId) {
+      await this.prisma.notification.create({
+        data: {
+          userId: log.userId,
+          transactionId:
+            log.entityId && /^[0-9a-f-]{36}$/i.test(log.entityId) ? log.entityId : null,
+          type: 'SYSTEM',
+          title: `Balasan Komplain (${prev.orderNumber || '-'})`,
+          message: reply.trim(),
+        },
+      });
+    }
+
+    return updated;
+  }
+}

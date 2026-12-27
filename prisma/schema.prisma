@@ -1,0 +1,365 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+  OWNER
+  RESELLER
+}
+
+enum GameCode {
+  MOBILE_LEGENDS
+  FREE_FIRE
+  PUBG_MOBILE
+  HONOR_OF_KING
+  MAGIC_CHESS
+  POINT_BLANK
+  ROBLOX
+}
+
+enum ProductType {
+  DIAMOND
+  MEMBERSHIP
+  UC
+}
+
+enum TransactionStatus {
+  PENDING
+  PAYMENT_PENDING
+  PROCESSING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  EXPIRED
+}
+
+enum PaymentMethodCode {
+  BANK_TRANSFER
+  E_WALLET
+  QRIS
+  CREDIT_CARD
+  RESELLER_BALANCE
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  DEPOSIT
+  WITHDRAW
+  PRICE_CHANGE
+  STATUS_CHANGE
+}
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique
+  password      String
+  name          String
+  phone         String?
+  role          Role      @default(CUSTOMER)
+  isActive      Boolean   @default(true)
+  emailVerified Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  customerTransactions   Transaction[]   @relation("Customer")
+  resellerTransactions   Transaction[]   @relation("Reseller")
+  adminTransactions      Transaction[]   @relation("AdminHandled")
+  resellerProfile        Reseller?       @relation("ResellerUser")
+  ownerProfile           Owner?
+  adminProfile           Admin?
+  payments               Payment[]
+  approvedResellers      Reseller[]      @relation("ResellerApprover")
+  auditLogs              AuditLog[]
+  notifications          Notification[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Game {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      GameCode @unique
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  products       Product[]
+  transactions   Transaction[]
+  supplierIntegrations SupplierIntegration[]
+
+  @@index([code])
+  @@index([slug])
+}
+
+model Product {
+  id             String     @id @default(uuid()) @db.Uuid
+  gameId         String     @db.Uuid
+  game           Game       @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  supplierProductId String? // ID produk di sisi supplier
+  name           String
+  type           ProductType
+  nominal        Int        // jumlah diamond/UC
+  description    String?
+  customerPrice  Int        // harga jual ke pelanggan reguler
+  resellerPrice  Int?       // harga jual ke reseller
+  ownerMargin    Int        // margin owner per unit
+  isActive       Boolean    @default(true)
+  isPopular      Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  // Relations
+  transactions   Transaction[]
+
+  @@index([gameId])
+  @@index([isActive])
+  @@index([type])
+}
+
+model Supplier {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  code        String   @unique
+  apiKey      String?  // encrypted
+  apiSecret   String?  // encrypted
+  baseUrl     String?
+  isActive    Boolean  @default(true)
+  lastPingAt  DateTime?
+  lastPingStatus String? // SUCCESS, TIMEOUT, ERROR
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  balances          SupplierBalance[]
+  apiLogs           SupplierApiLog[]
+  integrations      SupplierIntegration[]
+  transactions      Transaction[] @relation("SupplierTransactions")
+}
+
+model SupplierBalance {
+  id        String   @id @default(uuid()) @db.Uuid
+  supplierId String  @unique @db.Uuid
+  supplier  Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  balance   Int      @default(0) // saldo di supplier (satuan terkecil, mis. rupiah)
+  currency  String   @default("IDR")
+  updatedAt DateTime @updatedAt
+
+  @@index([supplierId])
+}
+
+model SupplierApiLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  supplierId String  @db.Uuid
+  supplier  Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  endpoint  String
+  method    String   @default("POST")
+  request   Json?
+  response  Json?
+  statusCode Int?
+  durationMs Int?
+  createdAt DateTime @default(now())
+
+  @@index([supplierId])
+  @@index([createdAt])
+}
+
+model SupplierIntegration {
+  id            String   @id @default(uuid()) @db.Uuid
+  gameId        String   @db.Uuid
+  game          Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  supplierId    String   @db.Uuid
+  supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  isPrimary     Boolean  @default(false) // supplier utama untuk game ini
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  @@index([gameId])
+  @@index([supplierId])
+  @@unique([gameId, supplierId])
+}
+
+model Transaction {
+  id                 String              @id @default(uuid()) @db.Uuid
+  orderNumber        String              @unique // contoh: TOP-20261209-XXXX
+  userId             String              @db.Uuid
+  user               User                @relation("Customer", fields: [userId], references: [id])
+  gameId             String              @db.Uuid
+  game               Game                @relation(fields: [gameId], references: [id])
+  productId          String              @db.Uuid
+  product            Product             @relation(fields: [productId], references: [id])
+  userGameId         String              // ID akun game pelanggan
+  userServerId       String?             // Server ID (opsional tergantung game)
+  customerPrice      Int                 // harga yang dibayar pelanggan
+  resellerId         String?             @db.Uuid
+  reseller           User?               @relation("Reseller", fields: [resellerId], references: [id])
+  resellerPrice      Int?                // harga yang dikenakan ke reseller
+  supplierId         String?             @db.Uuid
+  supplier           Supplier?           @relation("SupplierTransactions", fields: [supplierId], references: [id])
+  adminId            String?             @db.Uuid
+  admin              User?               @relation("AdminHandled", fields: [adminId], references: [id])
+  ownerProfit        Int                 // keuntungan owner dari transaksi ini
+  status             TransactionStatus   @default(PENDING)
+  paymentStatus      PaymentStatus       @default(PENDING)
+  supplierTransactionId String?         // ID transaksi di supplier
+  supplierResponse   Json?               // response mentah dari supplier
+  failedReason       String?             // alasan gagal jika status FAILED
+  processedAt        DateTime?           // waktu transaksi selesai diproses
+  idempotencyKey     String?             @unique // mencegah transaksi ganda
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  // Relations
+  payments           Payment[]
+  notifications      Notification[]
+
+  @@index([userId])
+  @@index([gameId])
+  @@index([status])
+  @@index([paymentStatus])
+  @@index([orderNumber])
+  @@index([idempotencyKey])
+  @@index([createdAt])
+}
+
+model Payment {
+  id                String             @id @default(uuid()) @db.Uuid
+  transactionId     String             @db.Uuid
+  transaction       Transaction        @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  method            PaymentMethodCode
+  methodDetail      String?            // nama metode pembayaran (mis. BCA, OVO, QRIS)
+  amount            Int                // jumlah pembayaran
+  proofImage        String?            // path/URL bukti transfer
+  externalReference String?            // referensi dari gateway pembayaran
+  status            PaymentStatus      @default(PENDING)
+  verifiedAt        DateTime?
+  verifiedBy        String?            @db.Uuid
+  verifier          User?              @relation(fields: [verifiedBy], references: [id])
+  callbackPayload   Json?              // payload webhook dari gateway
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([transactionId])
+  @@index([status])
+  @@index([externalReference])
+}
+
+model Reseller {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @unique @db.Uuid
+  user        User     @relation("ResellerUser", fields: [userId], references: [id], onDelete: Cascade)
+  balance     Int      @default(0) // saldo deposit reseller (satuan terkecil, mis. rupiah)
+  totalProfit Int      @default(0) // total keuntungan kumulatif
+  isActive    Boolean  @default(true)
+  approvedBy  String?  @db.Uuid
+  approver    User?    @relation("ResellerApprover", fields: [approvedBy], references: [id])
+  approvedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  resellerDeposits ResellerDeposit[] @relation("ResellerDeposits")
+
+  @@index([userId])
+  @@index([isActive])
+}
+
+model ResellerDeposit {
+  id          String   @id @default(uuid()) @db.Uuid
+  resellerId  String   @db.Uuid
+  reseller    Reseller @relation("ResellerDeposits", fields: [resellerId], references: [id], onDelete: Cascade)
+  amount      Int      // jumlah deposit
+  status      String   @default("PENDING") // PENDING, SUCCESS, REJECTED
+  proofImage  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([resellerId])
+  @@index([status])
+}
+
+model Owner {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Admin {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model PaymentMethod {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  code        PaymentMethodCode @unique
+  instructions String?  // instruksi pembayaran untuk pelanggan
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([code])
+  @@index([isActive])
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactionId String? @db.Uuid
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  type      String   // TRANSACTION, PAYMENT, SYSTEM, PROMO
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    AuditAction
+  entity    String   // nama entitas yang diubah (mis. Product, Transaction)
+  entityId  String?  // ID entitas
+  oldValues Json?
+  newValues Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([entity])
+  @@index([createdAt])
+}
