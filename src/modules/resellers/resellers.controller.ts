@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Body,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ResellersService } from './resellers.service';
@@ -48,8 +49,26 @@ export class ResellersController {
 
   @Get('me/dashboard')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.RESELLER)
-  dashboard(@Body('userId') userId: string) {
-    return this.resellersService.getDashboard(userId);
+  @Roles(Role.RESELLER, Role.OWNER)
+  dashboard(@Req() req: any) {
+    return this.resellersService.getDashboard(req.user.id);
+  }
+
+  @Post('me/deposit')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.RESELLER, Role.OWNER)
+  createSelfDeposit(
+    @Req() req: any,
+    @Body('amount') amount: number,
+    @Body('paymentMethod') paymentMethod?: string,
+  ) {
+    return this.resellersService.createFintarDeposit(req.user.id, amount, paymentMethod);
+  }
+
+  @Post('me/deposit/:id/sync')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.RESELLER, Role.OWNER)
+  syncSelfDeposit(@Param('id') id: string) {
+    return this.resellersService.syncFintarDeposit(id);
   }
 }

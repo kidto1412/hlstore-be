@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { FintarService } from '../fintar/fintar.service';
 import { TransactionsService } from '../transactions/transactions.service';
+import { ResellersService } from '../resellers/resellers.service';
 import { PaymentStatus } from '@prisma/client';
 
 @Injectable()
@@ -16,6 +17,7 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly fintarService: FintarService,
     private readonly transactionsService: TransactionsService,
+    private readonly resellersService: ResellersService,
   ) {}
 
   findAll(transactionId?: string) {
@@ -122,6 +124,15 @@ export class PaymentsService {
     });
 
     if (!payment) {
+      const depositHandled = await this.resellersService.completeDepositByFintar(
+        paymentRequestId,
+        externalId,
+        eventType,
+        dataStatus,
+      );
+      if (depositHandled) {
+        return depositHandled;
+      }
       throw new NotFoundException('Pembayaran tidak ditemukan');
     }
 
