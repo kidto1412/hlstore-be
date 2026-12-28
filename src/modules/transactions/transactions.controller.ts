@@ -55,12 +55,13 @@ export class TransactionsController {
     return this.transactionsService.updateStatus(id, status as any, failedReason);
   }
 
+  @Public()
   @Post('tokovoucher')
   createTokovoucherOrder(
     @Body(new ZodValidationPipe(CreateTokovoucherOrderSchema)) dto: any,
     @Req() req: any,
   ) {
-    return this.transactionsService.createTokovoucherOrder(req.user.id, dto);
+    return this.transactionsService.createTokovoucherOrder(req?.user?.id, dto);
   }
 
   @Post(':id/confirm-and-process')

@@ -39,6 +39,7 @@ export class PaymentsController {
     return this.paymentsService.verify(id, verifiedBy);
   }
 
+  @Public()
   @Post(':id/sync-fintar')
   syncFintar(@Param('id') id: string) {
     return this.paymentsService.syncFintarStatus(id);

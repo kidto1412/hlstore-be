@@ -32,6 +32,8 @@ export const CreateTokovoucherOrderSchema = z.object({
   userGameId: z.string().min(1, 'User ID game wajib diisi'),
   userServerId: z.string().optional(),
   paymentMethod: z.string().min(1).default('qris'),
+  customerName: z.string().optional(),
+  customerEmail: z.string().email().optional().or(z.literal('')),
   idempotencyKey: z.string().optional(),
 });
 
@@ -143,7 +145,7 @@ export class TransactionsService {
 
   async trackByOrderNumber(orderNumber: string) {
     const tx = await this.prisma.transaction.findFirst({
-      where: { orderNumber },
+      where: { orderNumber: orderNumber.trim() },
       select: {
         id: true,
         orderNumber: true,
@@ -152,10 +154,21 @@ export class TransactionsService {
         customerPrice: true,
         userGameId: true,
         userServerId: true,
+        failedReason: true,
         createdAt: true,
         processedAt: true,
         game: { select: { name: true, code: true } },
         product: { select: { name: true } },
+        payments: {
+          select: {
+            id: true,
+            status: true,
+            methodDetail: true,
+            externalReference: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
       },
     });
     if (!tx) {
@@ -175,7 +188,7 @@ export class TransactionsService {
     });
   }
 
-  async createTokovoucherOrder(userId: string, dto: CreateTokovoucherOrderDto) {
+  async createTokovoucherOrder(userId: string | undefined, dto: CreateTokovoucherOrderDto) {
     if (dto.idempotencyKey) {
       const existing = await this.prisma.transaction.findFirst({
         where: { idempotencyKey: dto.idempotencyKey },
@@ -186,7 +199,7 @@ export class TransactionsService {
           transaction: existing,
           payment: existing.payments[0] ?? null,
           paymentGateway: {
-            provider: 'KASERAPAY',
+            provider: 'FINTAR',
             status: existing.paymentStatus,
             externalReference: existing.orderNumber,
             amount: existing.customerPrice,
@@ -195,9 +208,25 @@ export class TransactionsService {
       }
     }
 
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    let user = userId
+      ? await this.prisma.user.findUnique({ where: { id: userId } })
+      : null;
+
     if (!user) {
-      throw new NotFoundException('User tidak ditemukan');
+      user = await this.prisma.user.findUnique({
+        where: { email: 'guest@hlstore.local' },
+      });
+      if (!user) {
+        user = await this.prisma.user.create({
+          data: {
+            email: 'guest@hlstore.local',
+            password: 'guest_account_no_login',
+            name: 'Pelanggan Guest',
+            role: 'CUSTOMER',
+            isActive: true,
+          },
+        });
+      }
     }
 
     // Cari game yang cocok di database lokal berdasarkan brand/nama
@@ -250,7 +279,7 @@ export class TransactionsService {
     const transaction = await this.prisma.transaction.create({
       data: {
         orderNumber,
-        userId,
+        userId: user.id,
         gameId: game.id,
         productId: product.id,
         userGameId: dto.userGameId,
@@ -312,8 +341,8 @@ export class TransactionsService {
         itemName: dto.productName || dto.supplierProductCode,
         paymentMethods: isCheckout ? undefined : [dto.paymentMethod.toLowerCase()],
         customer: {
-          name: user.name || 'Pelanggan',
-          email: user.email,
+          name: dto.customerName?.trim() || user.name || 'Pelanggan Guest',
+          email: dto.customerEmail?.trim() || user.email,
         },
         idempotencyKey: dto.idempotencyKey || orderNumber,
       });
