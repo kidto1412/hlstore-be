@@ -16,6 +16,7 @@ import { SeedModule } from './modules/seed/seed.module';
 // Dinonaktifkan sementara — utamakan Tokovoucher API
 // import { DigiflazzModule } from './modules/digiflazz/digiflazz.module';
 import { TokovoucherModule } from './modules/tokovoucher/tokovoucher.module';
+import { FintarModule } from './modules/fintar/fintar.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { TokovoucherModule } from './modules/tokovoucher/tokovoucher.module';
     NotificationsModule,
     // DigiflazzModule,
     TokovoucherModule,
+    FintarModule,
   ],
   controllers: [],
   providers: [],

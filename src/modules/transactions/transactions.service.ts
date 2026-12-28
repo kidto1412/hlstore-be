@@ -2,13 +2,16 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Optional,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupplierApiService } from '../../common/utils/supplier-api.util';
+import { FintarService } from '../fintar/fintar.service';
 import {
   TransactionStatus,
   PaymentStatus,
+  PaymentMethodCode,
   Prisma,
 } from '@prisma/client';
 import { z } from 'zod';
@@ -28,7 +31,7 @@ export const CreateTokovoucherOrderSchema = z.object({
   price: z.number().int().nonnegative(),
   userGameId: z.string().min(1, 'User ID game wajib diisi'),
   userServerId: z.string().optional(),
-  paymentMethod: z.enum(['QRIS', 'BANK_TRANSFER', 'E_WALLET', 'RESELLER_BALANCE']).default('QRIS'),
+  paymentMethod: z.string().min(1).default('qris'),
   idempotencyKey: z.string().optional(),
 });
 
@@ -43,7 +46,17 @@ export class TransactionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly supplierApi: SupplierApiService,
+    @Optional() private readonly fintarService?: FintarService,
   ) {}
+
+  private mapPaymentMethodCode(method: string): PaymentMethodCode {
+    const m = method.toLowerCase();
+    if (m === 'reseller_balance') return PaymentMethodCode.RESELLER_BALANCE;
+    if (m === 'qris') return PaymentMethodCode.QRIS;
+    if (m.startsWith('va_') || m === 'bank_transfer') return PaymentMethodCode.BANK_TRANSFER;
+    if (m === 'card') return PaymentMethodCode.CREDIT_CARD;
+    return PaymentMethodCode.E_WALLET;
+  }
 
   async create(userId: string, dto: CreateTransactionDto) {
     // Pencegahan transaksi ganda (idempotency)
@@ -251,14 +264,16 @@ export class TransactionsService {
       include: { game: true, product: true },
     });
 
+    const mappedMethod = this.mapPaymentMethodCode(dto.paymentMethod);
+
     const payment = await this.prisma.payment.create({
       data: {
         transactionId: transaction.id,
-        method: dto.paymentMethod,
+        method: mappedMethod,
         methodDetail:
-          dto.paymentMethod === 'RESELLER_BALANCE'
+          mappedMethod === PaymentMethodCode.RESELLER_BALANCE
             ? 'Saldo Reseller'
-            : `KASERAPAY - ${dto.paymentMethod}`,
+            : `FINTAR - ${dto.paymentMethod}`,
         amount: finalPrice,
         externalReference: orderNumber,
         status: PaymentStatus.PENDING,
@@ -266,7 +281,7 @@ export class TransactionsService {
     });
 
     // Jika reseller membayar dengan saldo deposit, langsung potong saldo & proses ke Tokovoucher
-    if (user.role === 'RESELLER' && dto.paymentMethod === 'RESELLER_BALANCE') {
+    if (user.role === 'RESELLER' && mappedMethod === PaymentMethodCode.RESELLER_BALANCE) {
       const reseller = await this.prisma.reseller.findUnique({ where: { userId } });
       if (!reseller || reseller.balance < finalPrice) {
         throw new BadRequestException('Saldo reseller tidak mencukupi');
@@ -288,12 +303,52 @@ export class TransactionsService {
       };
     }
 
-    // Untuk pembayaran reguler (menunggu integrasi Kaserapay payment gateway)
+    // Buat permintaan pembayaran ke Fintar (Direct API atau Fintar Checkout)
+    if (this.fintarService) {
+      const isCheckout = dto.paymentMethod.toLowerCase() === 'checkout';
+      const fintarRes = await this.fintarService.createTransaction({
+        externalId: orderNumber,
+        amount: finalPrice,
+        itemName: dto.productName || dto.supplierProductCode,
+        paymentMethods: isCheckout ? undefined : [dto.paymentMethod.toLowerCase()],
+        customer: {
+          name: user.name || 'Pelanggan',
+          email: user.email,
+        },
+        idempotencyKey: dto.idempotencyKey || orderNumber,
+      });
+
+      const updatedPayment = await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          externalReference: fintarRes?.id || orderNumber,
+          callbackPayload: fintarRes,
+        },
+      });
+
+      return {
+        transaction,
+        payment: updatedPayment,
+        paymentGateway: {
+          provider: 'FINTAR',
+          paymentRequestId: fintarRes?.id,
+          status: fintarRes?.status || 'pending',
+          paymentMethod: fintarRes?.payment_method || dto.paymentMethod,
+          payment: fintarRes?.payment ?? null,
+          checkoutUrl: fintarRes?.checkout_url || fintarRes?.payment?.redirect_url || null,
+          instructions: fintarRes?.instructions ?? null,
+          expiresAt: fintarRes?.expires_at ?? null,
+          externalReference: orderNumber,
+          amount: finalPrice,
+        },
+      };
+    }
+
     return {
       transaction,
       payment,
       paymentGateway: {
-        provider: 'KASERAPAY',
+        provider: 'FINTAR',
         status: 'AWAITING_PAYMENT',
         externalReference: orderNumber,
         amount: finalPrice,

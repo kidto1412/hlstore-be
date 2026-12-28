@@ -4,6 +4,8 @@ import {
   Param,
   Post,
   Body,
+  Headers,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
@@ -37,9 +39,18 @@ export class PaymentsController {
     return this.paymentsService.verify(id, verifiedBy);
   }
 
+  @Post(':id/sync-fintar')
+  syncFintar(@Param('id') id: string) {
+    return this.paymentsService.syncFintarStatus(id);
+  }
+
   @Public()
   @Post('webhook')
-  webhook(@Body() payload: any) {
-    return this.paymentsService.webhook(payload);
+  webhook(
+    @Body() payload: any,
+    @Req() req: any,
+    @Headers('fintar-signature-v1') fintarSignature?: string,
+  ) {
+    return this.paymentsService.webhook(payload, req?.rawBody, fintarSignature);
   }
 }

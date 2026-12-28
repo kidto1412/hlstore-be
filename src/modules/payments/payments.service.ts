@@ -1,13 +1,22 @@
 import {
   Injectable,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { FintarService } from '../fintar/fintar.service';
+import { TransactionsService } from '../transactions/transactions.service';
 import { PaymentStatus } from '@prisma/client';
 
 @Injectable()
 export class PaymentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(PaymentsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fintarService: FintarService,
+    private readonly transactionsService: TransactionsService,
+  ) {}
 
   findAll(transactionId?: string) {
     return this.prisma.payment.findMany({
@@ -41,24 +50,117 @@ export class PaymentsService {
     });
   }
 
-  async webhook(payload: any) {
-    // Placeholder untuk webhook gateway pembayaran
-    const { externalReference, status } = payload;
-    if (!externalReference) {
-      throw new Error('externalReference wajib ada');
+  async syncFintarStatus(paymentId: string) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: { transaction: true },
+    });
+    if (!payment) {
+      throw new NotFoundException('Pembayaran tidak ditemukan');
+    }
+    if (!payment.externalReference) {
+      return { payment, transaction: payment.transaction };
     }
 
-    const payment = await this.prisma.payment.findFirst({ where: { externalReference } });
+    if (payment.status === PaymentStatus.SUCCESS) {
+      return { payment, transaction: payment.transaction };
+    }
+
+    const fintarTx = await this.fintarService.getTransaction(payment.externalReference);
+    const status = String(fintarTx?.status || '').toLowerCase();
+
+    if (status === 'succeeded' || status === 'paid') {
+      const processedTx = await this.transactionsService.processPayment(
+        payment.transactionId,
+        payment.id,
+      );
+      return {
+        fintarStatus: status,
+        payment: { ...payment, status: PaymentStatus.SUCCESS },
+        transaction: processedTx,
+      };
+    }
+
+    if (status === 'expired' || status === 'failed') {
+      const nextStatus = status === 'expired' ? PaymentStatus.EXPIRED : PaymentStatus.FAILED;
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: nextStatus, callbackPayload: fintarTx },
+      });
+    }
+
+    return {
+      fintarStatus: status,
+      payment,
+      transaction: payment.transaction,
+    };
+  }
+
+  async webhook(payload: any, rawBody?: string, fintarSignature?: string) {
+    if (fintarSignature || rawBody) {
+      this.fintarService.verifyWebhookSignature(
+        rawBody || JSON.stringify(payload),
+        fintarSignature,
+      );
+    }
+
+    // Format webhook resmi Fintar: { id, type, data: { payment_request_id, external_id, status } }
+    const eventType = String(payload?.type || '').toLowerCase();
+    const data = payload?.data || payload;
+    const paymentRequestId = data?.payment_request_id || data?.id;
+    const externalId = data?.external_id || payload?.externalReference;
+    const dataStatus = String(data?.status || payload?.status || '').toLowerCase();
+
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        OR: [
+          ...(paymentRequestId ? [{ externalReference: String(paymentRequestId) }] : []),
+          ...(externalId ? [{ externalReference: String(externalId) }] : []),
+          ...(externalId ? [{ transaction: { orderNumber: String(externalId) } }] : []),
+        ],
+      },
+    });
+
     if (!payment) {
       throw new NotFoundException('Pembayaran tidak ditemukan');
     }
 
-    return this.prisma.payment.update({
+    // Idempotency: jika sudah SUCCESS, abaikan retry
+    if (payment.status === PaymentStatus.SUCCESS) {
+      return { received: true, idempotent: true, status: PaymentStatus.SUCCESS };
+    }
+
+    if (
+      eventType === 'payment.paid' ||
+      dataStatus === 'succeeded' ||
+      dataStatus === 'paid' ||
+      dataStatus === 'success'
+    ) {
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { callbackPayload: payload },
+      });
+      const processedTx = await this.transactionsService.processPayment(
+        payment.transactionId,
+        payment.id,
+      );
+      this.logger.log(`Fintar payment.paid diproses untuk transaksi ${payment.transactionId}`);
+      return { received: true, status: PaymentStatus.SUCCESS, transaction: processedTx };
+    }
+
+    const nextStatus =
+      eventType === 'payment.expired' || dataStatus === 'expired'
+        ? PaymentStatus.EXPIRED
+        : PaymentStatus.FAILED;
+
+    await this.prisma.payment.update({
       where: { id: payment.id },
       data: {
-        status: status === 'success' ? PaymentStatus.SUCCESS : PaymentStatus.FAILED,
+        status: nextStatus,
         callbackPayload: payload,
       },
     });
+
+    return { received: true, status: nextStatus };
   }
 }
