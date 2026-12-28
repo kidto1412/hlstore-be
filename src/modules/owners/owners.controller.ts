@@ -4,12 +4,14 @@ import {
   Post,
   Param,
   Body,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { OwnersService } from './owners.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Public } from '../../common/decorators/public.decorator';
 import { Role } from '@prisma/client';
 
 @Controller('owner')
@@ -46,5 +48,25 @@ export class OwnersController {
   @Get('payment-methods')
   paymentMethods() {
     return this.ownersService.getPaymentMethods();
+  }
+
+  @Public()
+  @Get('margins')
+  getMargins() {
+    return this.ownersService.getGameMargins();
+  }
+
+  @Post('margins')
+  saveMargins(
+    @Body('margins')
+    margins: Array<{
+      gameId: string;
+      publicMarginPct: number;
+      resellerMarginPct: number;
+      flatFee?: number;
+    }>,
+    @Req() req: any,
+  ) {
+    return this.ownersService.saveGameMargins(margins || [], req?.user?.id);
   }
 }

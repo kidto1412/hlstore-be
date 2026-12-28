@@ -29,6 +29,7 @@ export const CreateTokovoucherOrderSchema = z.object({
   productName: z.string().min(1).optional(),
   brand: z.string().optional(),
   price: z.number().int().nonnegative(),
+  supplierPrice: z.number().int().nonnegative().optional(),
   userGameId: z.string().min(1, 'User ID game wajib diisi'),
   userServerId: z.string().optional(),
   paymentMethod: z.string().min(1).default('qris'),
@@ -274,6 +275,8 @@ export class TransactionsService {
     }
 
     const finalPrice = dto.price > 0 ? dto.price : product.customerPrice;
+    const baseCost = dto.supplierPrice && dto.supplierPrice > 0 ? dto.supplierPrice : finalPrice;
+    const computedProfit = Math.max(0, finalPrice - baseCost);
     const orderNumber = `TOP-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
     const transaction = await this.prisma.transaction.create({
@@ -285,7 +288,7 @@ export class TransactionsService {
         userGameId: dto.userGameId,
         userServerId: dto.userServerId,
         customerPrice: finalPrice,
-        ownerProfit: product.ownerMargin,
+        ownerProfit: computedProfit || product.ownerMargin,
         idempotencyKey: dto.idempotencyKey,
         status: TransactionStatus.PAYMENT_PENDING,
         paymentStatus: PaymentStatus.PENDING,
