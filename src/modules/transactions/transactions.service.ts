@@ -295,6 +295,18 @@ export class TransactionsService {
     const finalPrice = dto.price > 0 ? dto.price : product.customerPrice;
     const baseCost = dto.supplierPrice && dto.supplierPrice > 0 ? dto.supplierPrice : finalPrice;
     const computedProfit = Math.max(0, finalPrice - baseCost);
+    const mappedMethod = this.mapPaymentMethodCode(dto.paymentMethod);
+
+    if (mappedMethod === PaymentMethodCode.RESELLER_BALANCE) {
+      if (user.role !== 'RESELLER') {
+        throw new BadRequestException('Metode Saldo Reseller hanya untuk akun Reseller');
+      }
+      const reseller = await this.prisma.reseller.findUnique({ where: { userId: user.id } });
+      if (!reseller || !reseller.isActive || reseller.balance < finalPrice) {
+        throw new BadRequestException('Saldo reseller tidak mencukupi');
+      }
+    }
+
     const orderNumber = `TOP-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
     const transaction = await this.prisma.transaction.create({
@@ -314,8 +326,6 @@ export class TransactionsService {
       include: { game: true, product: true },
     });
 
-    const mappedMethod = this.mapPaymentMethodCode(dto.paymentMethod);
-
     const payment = await this.prisma.payment.create({
       data: {
         transactionId: transaction.id,
@@ -330,16 +340,19 @@ export class TransactionsService {
       },
     });
 
-    // Jika reseller membayar dengan saldo deposit, langsung potong saldo & proses ke Tokovoucher
+    // Jika reseller membayar dengan saldo deposit, potong saldo secara atomik & proses ke Tokovoucher
     if (user.role === 'RESELLER' && mappedMethod === PaymentMethodCode.RESELLER_BALANCE) {
-      const reseller = await this.prisma.reseller.findUnique({ where: { userId } });
-      if (!reseller || reseller.balance < finalPrice) {
-        throw new BadRequestException('Saldo reseller tidak mencukupi');
-      }
-      await this.prisma.reseller.update({
-        where: { id: reseller.id },
+      const deducted = await this.prisma.reseller.updateMany({
+        where: { userId: user.id, isActive: true, balance: { gte: finalPrice } },
         data: { balance: { decrement: finalPrice } },
       });
+      if (deducted.count === 0) {
+        await this.prisma.transaction.update({
+          where: { id: transaction.id },
+          data: { status: TransactionStatus.FAILED, failedReason: 'Saldo reseller tidak mencukupi' },
+        });
+        throw new BadRequestException('Saldo reseller tidak mencukupi');
+      }
       const processedTx = await this.processPayment(transaction.id, payment.id);
       return {
         transaction: processedTx,
