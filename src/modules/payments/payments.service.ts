@@ -147,10 +147,18 @@ export class PaymentsService {
       dataStatus === 'paid' ||
       dataStatus === 'success'
     ) {
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { callbackPayload: payload },
+      // Atomic claim agar callback ganda di milidetik yang sama tidak memicu processPayment 2x
+      const claimed = await this.prisma.payment.updateMany({
+        where: { id: payment.id, status: { not: PaymentStatus.SUCCESS } },
+        data: {
+          status: PaymentStatus.SUCCESS,
+          verifiedAt: new Date(),
+          callbackPayload: payload,
+        },
       });
+      if (claimed.count === 0) {
+        return { received: true, idempotent: true, status: PaymentStatus.SUCCESS };
+      }
       const processedTx = await this.transactionsService.processPayment(
         payment.transactionId,
         payment.id,
