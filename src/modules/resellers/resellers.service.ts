@@ -97,7 +97,7 @@ export class ResellersService {
       where: { userId },
       include: {
         user: { select: { id: true, name: true, email: true, phone: true, role: true } },
-        resellerDeposits: { orderBy: { createdAt: 'desc' }, take: 20 },
+        resellerDeposits: { orderBy: { createdAt: 'desc' }, take: 50 },
       },
     });
 
@@ -106,14 +106,18 @@ export class ResellersService {
         data: { userId },
         include: {
           user: { select: { id: true, name: true, email: true, phone: true, role: true } },
-          resellerDeposits: { orderBy: { createdAt: 'desc' }, take: 20 },
+          resellerDeposits: { orderBy: { createdAt: 'desc' }, take: 50 },
         },
       });
     }
 
     const transactions = await this.prisma.transaction.findMany({
       where: { userId },
-      include: { game: true, product: true },
+      include: {
+        game: true,
+        product: true,
+        payments: { select: { method: true, status: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+      },
       orderBy: { createdAt: 'desc' },
     });
 
