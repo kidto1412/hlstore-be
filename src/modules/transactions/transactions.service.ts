@@ -292,10 +292,31 @@ export class TransactionsService {
       });
     }
 
-    const finalPrice = dto.price > 0 ? dto.price : product.customerPrice;
-    const baseCost = dto.supplierPrice && dto.supplierPrice > 0 ? dto.supplierPrice : finalPrice;
-    const computedProfit = Math.max(0, finalPrice - baseCost);
+    const baseSellingPrice = dto.price > 0 ? dto.price : product.customerPrice;
+    const baseCost = dto.supplierPrice && dto.supplierPrice > 0 ? dto.supplierPrice : baseSellingPrice;
     const mappedMethod = this.mapPaymentMethodCode(dto.paymentMethod);
+
+    // Cek konfigurasi channel pembayaran (aktif/nonaktif & biaya admin)
+    let channelAdminFee = 0;
+    const methodKey = String(dto.paymentMethod || '').trim().toLowerCase();
+    if (methodKey && mappedMethod !== PaymentMethodCode.RESELLER_BALANCE) {
+      const cfgLog = await this.prisma.auditLog.findFirst({
+        where: { entity: 'PaymentConfig', entityId: methodKey },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (cfgLog?.newValues) {
+        const cfg: any = cfgLog.newValues;
+        if (cfg.isActive === false) {
+          throw new BadRequestException('Metode pembayaran yang dipilih sedang dinonaktifkan');
+        }
+        const flat = Math.max(0, Number(cfg.adminFee || 0));
+        const pct = Math.max(0, Number(cfg.adminFeePct || 0));
+        channelAdminFee = flat + Math.ceil(baseSellingPrice * (pct / 100));
+      }
+    }
+
+    const finalPrice = baseSellingPrice + channelAdminFee;
+    const computedProfit = Math.max(0, baseSellingPrice - baseCost);
 
     if (mappedMethod === PaymentMethodCode.RESELLER_BALANCE) {
       if (user.role !== 'RESELLER') {

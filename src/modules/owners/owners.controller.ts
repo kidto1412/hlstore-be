@@ -115,6 +115,31 @@ export class OwnersController {
     return this.ownersService.getPaymentMethods();
   }
 
+  @Get('payment-gateway-status')
+  paymentGatewayStatus() {
+    return this.ownersService.getPaymentGatewayStatus();
+  }
+
+  @Public()
+  @Get('payment-configs')
+  getPaymentConfigs() {
+    return this.ownersService.getPaymentConfigs();
+  }
+
+  @Post('payment-configs')
+  savePaymentConfigs(
+    @Body('configs')
+    configs: Array<{
+      code: string;
+      isActive: boolean;
+      adminFee?: number;
+      adminFeePct?: number;
+    }>,
+    @Req() req: any,
+  ) {
+    return this.ownersService.savePaymentConfigs(configs || [], req?.user?.id || req?.user?.sub);
+  }
+
   @Public()
   @Get('margins')
   getMargins() {

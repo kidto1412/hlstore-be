@@ -304,6 +304,65 @@ export class OwnersService {
     });
   }
 
+  getPaymentGatewayStatus() {
+    return {
+      provider: 'FINTAR',
+      baseUrl: process.env.FINTAR_BASE_URL || 'https://api.fintar.id',
+      hasApiKey: Boolean(process.env.FINTAR_API_KEY),
+      hasWebhookSecret: Boolean(process.env.FINTAR_WEBHOOK_SECRET),
+    };
+  }
+
+  async getPaymentConfigs() {
+    const logs = await this.prisma.auditLog.findMany({
+      where: { entity: 'PaymentConfig' },
+      orderBy: { createdAt: 'desc' },
+    });
+    const latest = new Map<string, any>();
+    for (const log of logs) {
+      if (log.entityId && !latest.has(log.entityId)) {
+        const val: any = log.newValues || {};
+        latest.set(log.entityId, {
+          code: log.entityId,
+          isActive: val.isActive !== false,
+          adminFee: Number(val.adminFee ?? 0),
+          adminFeePct: Number(val.adminFeePct ?? 0),
+        });
+      }
+    }
+    return Array.from(latest.values());
+  }
+
+  async savePaymentConfigs(
+    configs: Array<{
+      code: string;
+      isActive: boolean;
+      adminFee?: number;
+      adminFeePct?: number;
+    }>,
+    ownerId?: string,
+  ) {
+    for (const c of configs) {
+      const code = String(c.code || '').trim().toLowerCase();
+      if (!code) continue;
+      await this.prisma.auditLog.create({
+        data: {
+          userId: ownerId ?? null,
+          action: 'UPDATE',
+          entity: 'PaymentConfig',
+          entityId: code,
+          newValues: {
+            code,
+            isActive: Boolean(c.isActive),
+            adminFee: Math.max(0, Number(c.adminFee || 0)),
+            adminFeePct: Math.max(0, Number(c.adminFeePct || 0)),
+          },
+        },
+      });
+    }
+    return this.getPaymentConfigs();
+  }
+
   async getGameMargins() {
     const games = await this.prisma.game.findMany({
       where: { isActive: true },
