@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Param,
   Body,
   Req,
@@ -33,6 +34,48 @@ export class OwnersController {
   @Get('profit-report')
   profitReport() {
     return this.ownersService.getProfitReport();
+  }
+
+  @Get('admins')
+  listAdmins() {
+    return this.ownersService.listAdmins();
+  }
+
+  @Post('admins')
+  createAdmin(
+    @Body()
+    body: {
+      name: string;
+      email: string;
+      phone?: string;
+      password: string;
+      role?: Role;
+    },
+  ) {
+    return this.ownersService.createAdminAccount(body);
+  }
+
+  @Patch('admins/:userId')
+  updateAdmin(
+    @Param('userId') userId: string,
+    @Body()
+    body: {
+      name?: string;
+      email?: string;
+      phone?: string;
+      role?: Role;
+      isActive?: boolean;
+    },
+  ) {
+    return this.ownersService.updateAdminAccount(userId, body);
+  }
+
+  @Post('admins/:userId/reset-password')
+  resetAdminPassword(
+    @Param('userId') userId: string,
+    @Body('password') password: string,
+  ) {
+    return this.ownersService.resetAdminPassword(userId, password);
   }
 
   @Post('admins/:userId')

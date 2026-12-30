@@ -1,7 +1,10 @@
 import {
   Injectable,
   NotFoundException,
+  ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { Role } from '@prisma/client';
 
@@ -36,6 +39,115 @@ export class OwnersService {
       _sum: { ownerProfit: true },
       _count: true,
     });
+  }
+
+  listAdmins() {
+    return this.prisma.user.findMany({
+      where: { role: Role.ADMIN },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async createAdminAccount(dto: {
+    name: string;
+    email: string;
+    phone?: string;
+    password: string;
+    role?: Role;
+  }) {
+    if (!dto.name?.trim() || !dto.email?.trim() || !dto.password || dto.password.length < 6) {
+      throw new BadRequestException('Nama, email, dan password (min 6 karakter) wajib diisi');
+    }
+    const existing = await this.prisma.user.findUnique({ where: { email: dto.email.trim() } });
+    if (existing) {
+      throw new ConflictException('Email sudah terdaftar');
+    }
+    const hashedPassword = await bcrypt.hash(dto.password, 10);
+    return this.prisma.user.create({
+      data: {
+        name: dto.name.trim(),
+        email: dto.email.trim(),
+        phone: dto.phone?.trim() || null,
+        password: hashedPassword,
+        role: dto.role || Role.ADMIN,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async updateAdminAccount(
+    userId: string,
+    dto: {
+      name?: string;
+      email?: string;
+      phone?: string;
+      role?: Role;
+      isActive?: boolean;
+    },
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('Akun admin tidak ditemukan');
+    }
+    if (dto.email && dto.email.trim() !== user.email) {
+      const exists = await this.prisma.user.findUnique({ where: { email: dto.email.trim() } });
+      if (exists) {
+        throw new ConflictException('Email sudah digunakan akun lain');
+      }
+    }
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(dto.name !== undefined && { name: dto.name.trim() }),
+        ...(dto.email !== undefined && { email: dto.email.trim() }),
+        ...(dto.phone !== undefined && { phone: dto.phone.trim() || null }),
+        ...(dto.role !== undefined && { role: dto.role }),
+        ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async resetAdminPassword(userId: string, password: string) {
+    if (!password || password.length < 6) {
+      throw new BadRequestException('Password baru minimal 6 karakter');
+    }
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('Akun admin tidak ditemukan');
+    }
+    const hashedPassword = await bcrypt.hash(password, 10);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { password: hashedPassword },
+    });
+    return { message: 'Password berhasil direset' };
   }
 
   manageAdmin(userId: string, action: 'create' | 'deactivate') {
