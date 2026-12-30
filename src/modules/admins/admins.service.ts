@@ -33,16 +33,55 @@ export class AdminsService {
     return { ...tx, auditLogs };
   }
 
-  async updateTransactionStatus(id: string, status: string, adminId: string) {
-    const tx = await this.prisma.transaction.findUnique({ where: { id } });
+  async updateTransactionStatus(
+    id: string,
+    status: string,
+    adminId: string,
+    failedReason?: string,
+  ) {
+    const tx = await this.prisma.transaction.findUnique({
+      where: { id },
+      include: { payments: { orderBy: { createdAt: 'desc' }, take: 1 } },
+    });
     if (!tx) {
       throw new NotFoundException('Transaksi tidak ditemukan');
     }
 
+    if (
+      status === 'REFUNDED' &&
+      tx.status !== 'REFUNDED' &&
+      tx.payments?.[0]?.method === 'RESELLER_BALANCE'
+    ) {
+      const reseller = await this.prisma.reseller.findUnique({
+        where: { userId: tx.userId },
+      });
+      if (reseller) {
+        await this.prisma.$transaction([
+          this.prisma.reseller.update({
+            where: { id: reseller.id },
+            data: { balance: { increment: tx.customerPrice } },
+          }),
+          this.prisma.resellerDeposit.create({
+            data: {
+              resellerId: reseller.id,
+              amount: tx.customerPrice,
+              status: 'SUCCESS',
+            },
+          }),
+        ]);
+      }
+    }
+
+    const isFinal = status === 'SUCCESS' || status === 'FAILED' || status === 'REFUNDED';
+
     return this.prisma.$transaction([
       this.prisma.transaction.update({
         where: { id },
-        data: { status: status as any },
+        data: {
+          status: status as any,
+          ...(failedReason !== undefined && { failedReason }),
+          ...(isFinal ? { processedAt: new Date() } : {}),
+        },
       }),
       this.prisma.auditLog.create({
         data: {
@@ -50,7 +89,7 @@ export class AdminsService {
           action: 'STATUS_CHANGE',
           entity: 'Transaction',
           entityId: id,
-          newValues: { status },
+          newValues: { status, ...(failedReason ? { failedReason } : {}) },
         },
       }),
     ]);

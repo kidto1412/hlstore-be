@@ -134,7 +134,22 @@ export class TransactionsService {
     }
     return this.prisma.transaction.findMany({
       where,
-      include: { user: true, game: true, product: true },
+      include: {
+        user: true,
+        game: true,
+        product: true,
+        payments: {
+          select: {
+            id: true,
+            method: true,
+            methodDetail: true,
+            status: true,
+            externalReference: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -197,14 +212,69 @@ export class TransactionsService {
   }
 
   async updateStatus(id: string, status: TransactionStatus, failedReason?: string) {
-    return this.prisma.transaction.update({
+    const existing = await this.prisma.transaction.findUnique({
+      where: { id },
+      include: {
+        payments: { orderBy: { createdAt: 'desc' }, take: 1 },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+
+    const isFinal =
+      status === TransactionStatus.SUCCESS ||
+      status === TransactionStatus.FAILED ||
+      status === TransactionStatus.REFUNDED;
+
+    // Jika refund pada transaksi RESELLER_BALANCE yang belum pernah REFUNDED, kembalikan saldo reseller
+    if (
+      status === TransactionStatus.REFUNDED &&
+      existing.status !== TransactionStatus.REFUNDED &&
+      existing.payments?.[0]?.method === PaymentMethodCode.RESELLER_BALANCE
+    ) {
+      const reseller = await this.prisma.reseller.findUnique({
+        where: { userId: existing.userId },
+      });
+      if (reseller) {
+        await this.prisma.$transaction([
+          this.prisma.reseller.update({
+            where: { id: reseller.id },
+            data: { balance: { increment: existing.customerPrice } },
+          }),
+          this.prisma.resellerDeposit.create({
+            data: {
+              resellerId: reseller.id,
+              amount: existing.customerPrice,
+              status: 'SUCCESS',
+            },
+          }),
+        ]);
+      }
+    }
+
+    const updated = await this.prisma.transaction.update({
       where: { id },
       data: {
         status,
-        failedReason,
-        processedAt: status === TransactionStatus.SUCCESS || status === TransactionStatus.FAILED ? new Date() : null,
+        ...(failedReason !== undefined && { failedReason }),
+        processedAt: isFinal ? new Date() : null,
       },
     });
+
+    if (status === TransactionStatus.REFUNDED && existing.userId) {
+      await this.prisma.notification.create({
+        data: {
+          userId: existing.userId,
+          transactionId: existing.id,
+          type: 'TRANSACTION',
+          title: `Refund Diproses (${existing.orderNumber})`,
+          message: failedReason || `Dana pesanan ${existing.orderNumber} telah direfund.`,
+        },
+      });
+    }
+
+    return updated;
   }
 
   async createTokovoucherOrder(userId: string | undefined, dto: CreateTokovoucherOrderDto) {

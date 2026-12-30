@@ -32,8 +32,13 @@ export class AdminsController {
   }
 
   @Patch('transactions/:id/status')
-  updateStatus(@Param('id') id: string, @Body('status') status: string, @Body('adminId') adminId: string) {
-    return this.adminsService.updateTransactionStatus(id, status, adminId);
+  updateStatus(
+    @Param('id') id: string,
+    @Body('status') status: string,
+    @Body('adminId') adminId: string,
+    @Body('failedReason') failedReason?: string,
+  ) {
+    return this.adminsService.updateTransactionStatus(id, status, adminId, failedReason);
   }
 
   @Get('customers')

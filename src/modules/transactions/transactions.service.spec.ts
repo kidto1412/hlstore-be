@@ -160,7 +160,22 @@ describe('TransactionsService (unit)', () => {
 
       expect(mockPrisma.transaction.findMany).toHaveBeenCalledWith({
         where: {},
-        include: { user: true, game: true, product: true },
+        include: {
+          user: true,
+          game: true,
+          product: true,
+          payments: {
+            select: {
+              id: true,
+              method: true,
+              methodDetail: true,
+              status: true,
+              externalReference: true,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
         orderBy: { createdAt: 'desc' },
       });
       expect(result).toEqual(transactions);
@@ -174,7 +189,22 @@ describe('TransactionsService (unit)', () => {
 
       expect(mockPrisma.transaction.findMany).toHaveBeenCalledWith({
         where: { userId: 'user-1' },
-        include: { user: true, game: true, product: true },
+        include: {
+          user: true,
+          game: true,
+          product: true,
+          payments: {
+            select: {
+              id: true,
+              method: true,
+              methodDetail: true,
+              status: true,
+              externalReference: true,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
         orderBy: { createdAt: 'desc' },
       });
       expect(result).toEqual(transactions);
