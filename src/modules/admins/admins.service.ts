@@ -92,13 +92,23 @@ export class AdminsService {
       throw new NotFoundException('Transaksi tidak ditemukan');
     }
 
+    await this.prisma.auditLog.create({
+      data: {
+        userId: adminId || null,
+        action: 'UPDATE',
+        entity: 'Transaction',
+        entityId: transactionId,
+        newValues: { type: 'ESCALATE', note: message, status: tx.status },
+      },
+    });
+
     return this.prisma.notification.create({
       data: {
         userId: tx.userId,
         transactionId,
         type: 'SYSTEM',
-        title: 'Komplain Diproses',
-        message: `Admin telah menerima komplain Anda: ${message}`,
+        title: 'Komplain / Eskalasi Diproses',
+        message: `Admin mencatat tindak lanjut: ${message}`,
       },
     });
   }
