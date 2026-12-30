@@ -47,7 +47,18 @@ export class ResellersService {
       data: { userId: user.id },
     });
 
-    return { user, reseller };
+    return {
+      status: 'PENDING_APPROVAL',
+      message: 'Pendaftaran reseller berhasil. Akun Anda menunggu verifikasi Owner.',
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        phone: user.phone,
+        role: user.role,
+      },
+      reseller,
+    };
   }
 
   findAll() {

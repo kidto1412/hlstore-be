@@ -52,6 +52,18 @@ export class AuthService {
       throw new UnauthorizedException('Email atau password salah');
     }
 
+    if (user.role === Role.RESELLER) {
+      const reseller = await this.prisma.reseller.findUnique({
+        where: { userId: user.id },
+      });
+      if (reseller && !reseller.isActive) {
+        throw new UnauthorizedException('Akun reseller Anda ditolak atau dinonaktifkan oleh Owner');
+      }
+      if (reseller && !reseller.approvedAt) {
+        throw new UnauthorizedException('Akun reseller Anda masih menunggu verifikasi (Pending) oleh Owner');
+      }
+    }
+
     return this.generateTokens(user);
   }
 
