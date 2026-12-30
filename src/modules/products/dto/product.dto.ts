@@ -14,7 +14,9 @@ export const CreateProductSchema = z.object({
   isPopular: z.boolean().optional(),
 });
 
-export const UpdateProductSchema = CreateProductSchema.partial();
+export const UpdateProductSchema = CreateProductSchema.partial().extend({
+  isActive: z.boolean().optional(),
+});
 
 export interface CreateProductDto {
   gameId: string;
