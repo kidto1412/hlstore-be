@@ -140,22 +140,29 @@ export class AdminsService {
     });
   }
 
-  async replyComplaint(id: string, reply: string, adminId: string) {
+  async replyComplaint(
+    id: string,
+    reply: string,
+    adminId: string,
+    status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' = 'RESOLVED',
+  ) {
     const log = await this.prisma.auditLog.findUnique({ where: { id } });
     if (!log || log.entity !== 'Complaint') {
       throw new NotFoundException('Tiket komplain tidak ditemukan');
     }
 
     const prev = (log.newValues as Record<string, any>) || {};
+    const nextStatus = status === 'IN_PROGRESS' || status === 'OPEN' ? status : 'RESOLVED';
     const updated = await this.prisma.auditLog.update({
       where: { id },
       data: {
         newValues: {
           ...prev,
-          status: 'RESOLVED',
+          status: nextStatus,
           reply: reply.trim(),
           repliedBy: adminId,
           repliedAt: new Date().toISOString(),
+          ...(nextStatus === 'RESOLVED' ? { resolvedAt: new Date().toISOString() } : {}),
         },
       },
     });
@@ -167,7 +174,10 @@ export class AdminsService {
           transactionId:
             log.entityId && /^[0-9a-f-]{36}$/i.test(log.entityId) ? log.entityId : null,
           type: 'SYSTEM',
-          title: `Balasan Komplain (${prev.orderNumber || '-'})`,
+          title:
+            nextStatus === 'RESOLVED'
+              ? `Komplain Selesai (${prev.orderNumber || '-'})`
+              : `Tindak Lanjut Komplain (${prev.orderNumber || '-'})`,
           message: reply.trim(),
         },
       });

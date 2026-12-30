@@ -71,8 +71,14 @@ export class AdminsController {
   replyComplaint(
     @Param('id') id: string,
     @Body('reply') reply: string,
+    @Body('status') status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | undefined,
     @Req() req: any,
   ) {
-    return this.adminsService.replyComplaint(id, reply, req.user.id);
+    return this.adminsService.replyComplaint(
+      id,
+      reply,
+      req?.user?.id || req?.user?.sub,
+      status,
+    );
   }
 }
