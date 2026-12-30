@@ -41,6 +41,14 @@ export class AdminsController {
     return this.adminsService.findAllCustomers();
   }
 
+  @Patch('customers/:id')
+  updateCustomer(
+    @Param('id') id: string,
+    @Body() body: { name?: string; phone?: string; isActive?: boolean },
+  ) {
+    return this.adminsService.updateCustomer(id, body);
+  }
+
   @Post('transactions/:id/complaint')
   handleComplaint(@Param('id') id: string, @Body('message') message: string, @Body('adminId') adminId: string) {
     return this.adminsService.handleComplaint(id, message, adminId);

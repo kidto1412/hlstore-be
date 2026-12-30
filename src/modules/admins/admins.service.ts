@@ -1,7 +1,9 @@
 import {
   Injectable,
   NotFoundException,
+  ForbiddenException,
 } from '@nestjs/common';
+import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -57,7 +59,30 @@ export class AdminsService {
   findAllCustomers() {
     return this.prisma.user.findMany({
       where: { role: 'CUSTOMER' },
-      select: { id: true, email: true, name: true, phone: true, isActive: true, createdAt: true },
+      select: { id: true, email: true, name: true, phone: true, role: true, isActive: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async updateCustomer(
+    id: string,
+    dto: { name?: string; phone?: string; isActive?: boolean },
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) {
+      throw new NotFoundException('Pelanggan tidak ditemukan');
+    }
+    if (user.role === Role.OWNER || user.role === Role.ADMIN) {
+      throw new ForbiddenException('Admin tidak diizinkan mengubah data akun Owner atau Admin');
+    }
+    return this.prisma.user.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined && { name: dto.name.trim() }),
+        ...(dto.phone !== undefined && { phone: dto.phone.trim() || null }),
+        ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+      },
+      select: { id: true, email: true, name: true, phone: true, role: true, isActive: true, createdAt: true },
     });
   }
 

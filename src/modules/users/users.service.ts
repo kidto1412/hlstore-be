@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -41,10 +42,14 @@ export class UsersService {
     });
   }
 
-  async update(id: string, dto: UpdateUserDto) {
+  async update(id: string, dto: UpdateUserDto, actorRole?: Role, actorId?: string) {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User tidak ditemukan');
+    }
+
+    if (actorRole === Role.ADMIN && (user.role === Role.OWNER || (user.role === Role.ADMIN && user.id !== actorId))) {
+      throw new ForbiddenException('Admin tidak memiliki izin mengubah data Owner atau Admin lain');
     }
 
     if (dto.email && dto.email !== user.email) {

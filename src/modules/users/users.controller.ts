@@ -4,6 +4,7 @@ import {
   Patch,
   Param,
   Body,
+  Req,
   UseGuards,
   Post,
 } from '@nestjs/common';
@@ -48,8 +49,12 @@ export class UsersController {
 
   @Patch(':id')
   @Roles(Role.OWNER, Role.ADMIN)
-  update(@Param('id') id: string, @Body(new ZodValidationPipe(UpdateUserSchema)) dto: UpdateUserDto) {
-    return this.usersService.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateUserSchema)) dto: UpdateUserDto,
+    @Req() req: any,
+  ) {
+    return this.usersService.update(id, dto, req?.user?.role, req?.user?.id || req?.user?.sub);
   }
 
   @Patch(':id/role')
