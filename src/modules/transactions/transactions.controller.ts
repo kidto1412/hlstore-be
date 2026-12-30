@@ -77,6 +77,13 @@ export class TransactionsController {
     return this.transactionsService.confirmPaymentAndProcess(id);
   }
 
+  @Post(':id/sync-supplier')
+  @UseGuards(RolesGuard)
+  @Roles(Role.OWNER, Role.ADMIN)
+  syncSupplier(@Param('id') id: string) {
+    return this.transactionsService.syncSupplierStatus(id);
+  }
+
   @Post(':id/process')
   @UseGuards(RolesGuard)
   @Roles(Role.OWNER)

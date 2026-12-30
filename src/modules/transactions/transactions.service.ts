@@ -147,8 +147,24 @@ export class TransactionsService {
   }
 
   async trackByOrderNumber(orderNumber: string) {
-    const tx = await this.prisma.transaction.findFirst({
+    const existing = await this.prisma.transaction.findFirst({
       where: { orderNumber: orderNumber.trim() },
+      select: { id: true, status: true, supplierTransactionId: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+
+    if (existing.status === TransactionStatus.PROCESSING && existing.supplierTransactionId) {
+      try {
+        await this.syncSupplierStatus(existing.id);
+      } catch (err: any) {
+        this.logger.warn(`Auto-sync status supplier gagal untuk ${orderNumber}: ${err.message}`);
+      }
+    }
+
+    const tx = await this.prisma.transaction.findFirst({
+      where: { id: existing.id },
       select: {
         id: true,
         orderNumber: true,
@@ -390,6 +406,43 @@ export class TransactionsService {
     };
   }
 
+  async syncSupplierStatus(transactionId: string) {
+    const tx = await this.prisma.transaction.findUnique({
+      where: { id: transactionId },
+    });
+    if (!tx) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+
+    const check = await this.supplierApi.checkTransactionStatus?.('TOKOVOUCHER', tx.orderNumber);
+    if (!check) {
+      return this.findOne(transactionId);
+    }
+
+    const nextStatus =
+      check.status === 'SUCCESS'
+        ? TransactionStatus.SUCCESS
+        : check.status === 'PENDING'
+          ? TransactionStatus.PROCESSING
+          : TransactionStatus.FAILED;
+
+    await this.prisma.transaction.update({
+      where: { id: transactionId },
+      data: {
+        status: nextStatus,
+        supplierTransactionId: check.rawResponse?.trx_id || tx.supplierTransactionId,
+        supplierResponse: check.rawResponse,
+        failedReason:
+          nextStatus === TransactionStatus.FAILED
+            ? check.rawResponse?.sn || check.rawResponse?.message || 'Supplier gagal memproses'
+            : null,
+        processedAt: nextStatus === TransactionStatus.PROCESSING ? null : new Date(),
+      },
+    });
+
+    return this.findOne(transactionId);
+  }
+
   async confirmPaymentAndProcess(transactionId: string) {
     const payment = await this.prisma.payment.findFirst({
       where: { transactionId },
@@ -420,6 +473,32 @@ export class TransactionsService {
       where: { id: transactionId },
       data: { paymentStatus: PaymentStatus.SUCCESS, status: TransactionStatus.PROCESSING },
     });
+
+    // Jika sudah pernah dikirim ke supplier, cek status terakhir di Tokovoucher dulu
+    if (tx.supplierTransactionId) {
+      try {
+        const existingCheck = await this.supplierApi.checkTransactionStatus?.('TOKOVOUCHER', tx.orderNumber);
+        if (existingCheck && (existingCheck.status === 'SUCCESS' || existingCheck.status === 'PENDING')) {
+          const nextStatus =
+            existingCheck.status === 'SUCCESS'
+              ? TransactionStatus.SUCCESS
+              : TransactionStatus.PROCESSING;
+          await this.prisma.transaction.update({
+            where: { id: transactionId },
+            data: {
+              status: nextStatus,
+              supplierTransactionId: existingCheck.rawResponse?.trx_id || tx.supplierTransactionId,
+              supplierResponse: existingCheck.rawResponse,
+              failedReason: null,
+              processedAt: nextStatus === TransactionStatus.SUCCESS ? new Date() : null,
+            },
+          });
+          return this.findOne(transactionId);
+        }
+      } catch (err: any) {
+        this.logger.warn(`Cek status supplier sebelum retry gagal: ${err.message}`);
+      }
+    }
 
     // Kirim ke supplier API (Tokovoucher)
     try {
