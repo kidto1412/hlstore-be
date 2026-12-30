@@ -25,16 +25,21 @@ export class TransactionsController {
 
   @Post()
   create(@Body(new ZodValidationPipe(CreateTransactionSchema)) dto: any, @Req() req: any, @Body('userId') bodyUserId?: string) {
-    return this.transactionsService.create(req?.user?.id || bodyUserId, dto);
+    const currentUserId = req?.user?.id || req?.user?.sub;
+    return this.transactionsService.create(currentUserId || bodyUserId, dto);
   }
 
   @Get()
   findAll(@Req() req: any, @Query('userId') userId?: string, @Query('role') role?: string) {
     const userRole = req?.user?.role;
+    const currentUserId = req?.user?.id || req?.user?.sub;
     if (userRole === Role.OWNER || userRole === Role.ADMIN) {
       return this.transactionsService.findAll(userId, role);
     }
-    return this.transactionsService.findAll(req.user.id, 'CUSTOMER');
+    if (!currentUserId) {
+      return [];
+    }
+    return this.transactionsService.findAll(currentUserId, 'CUSTOMER');
   }
 
   @Public()
@@ -61,7 +66,8 @@ export class TransactionsController {
     @Body(new ZodValidationPipe(CreateTokovoucherOrderSchema)) dto: any,
     @Req() req: any,
   ) {
-    return this.transactionsService.createTokovoucherOrder(req?.user?.id, dto);
+    const currentUserId = req?.user?.id || req?.user?.sub;
+    return this.transactionsService.createTokovoucherOrder(currentUserId, dto);
   }
 
   @Post(':id/confirm-and-process')

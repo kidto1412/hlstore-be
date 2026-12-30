@@ -127,8 +127,10 @@ export class TransactionsService {
 
   findAll(userId?: string, role?: string) {
     const where: any = {};
-    if (role === 'CUSTOMER' && userId) {
+    if (userId) {
       where.userId = userId;
+    } else if (role === 'CUSTOMER') {
+      return [];
     }
     return this.prisma.transaction.findMany({
       where,

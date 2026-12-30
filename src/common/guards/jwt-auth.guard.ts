@@ -18,12 +18,20 @@ export class JwtAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
+    const request = context.switchToHttp().getRequest<Request>();
+    const token = this.extractTokenFromHeader(request);
+
     if (isPublic) {
+      if (token) {
+        try {
+          request['user'] = this.jwtService.verify(token);
+        } catch {
+          // Public route: abaikan token yang tidak valid
+        }
+      }
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<Request>();
-    const token = this.extractTokenFromHeader(request);
     if (!token) {
       throw new UnauthorizedException('Token tidak ditemukan');
     }
