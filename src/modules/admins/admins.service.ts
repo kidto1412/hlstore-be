@@ -15,11 +15,20 @@ export class AdminsService {
     });
   }
 
-  findOneTransaction(id: string) {
-    return this.prisma.transaction.findUnique({
+  async findOneTransaction(id: string) {
+    const tx = await this.prisma.transaction.findUnique({
       where: { id },
       include: { user: true, game: true, product: true, payments: true },
     });
+    if (!tx) {
+      throw new NotFoundException('Transaksi tidak ditemukan');
+    }
+    const auditLogs = await this.prisma.auditLog.findMany({
+      where: { entity: 'Transaction', entityId: id },
+      include: { user: { select: { id: true, name: true, email: true, role: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { ...tx, auditLogs };
   }
 
   async updateTransactionStatus(id: string, status: string, adminId: string) {
