@@ -83,6 +83,28 @@ export class OwnersController {
     return this.ownersService.manageAdmin(userId, action as any);
   }
 
+  @Get('resellers')
+  listResellers() {
+    return this.ownersService.listResellers();
+  }
+
+  @Patch('resellers/:resellerId/status')
+  updateResellerStatus(
+    @Param('resellerId') resellerId: string,
+    @Body() body: { action?: 'approve' | 'reject'; isActive?: boolean; role?: Role },
+    @Req() req: any,
+  ) {
+    return this.ownersService.updateResellerStatus(resellerId, body, req?.user?.id || req?.user?.sub);
+  }
+
+  @Post('resellers/:resellerId/balance')
+  adjustResellerBalance(
+    @Param('resellerId') resellerId: string,
+    @Body() body: { mode: 'add' | 'subtract' | 'set'; amount: number },
+  ) {
+    return this.ownersService.adjustResellerBalance(resellerId, body);
+  }
+
   @Post('resellers/:userId')
   manageReseller(@Param('userId') userId: string, @Body('action') action: string) {
     return this.ownersService.manageReseller(userId, action as any);

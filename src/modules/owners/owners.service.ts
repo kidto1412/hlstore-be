@@ -163,6 +163,127 @@ export class OwnersService {
     });
   }
 
+  listResellers() {
+    return this.prisma.reseller.findMany({
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            role: true,
+            isActive: true,
+          },
+        },
+        resellerDeposits: {
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async updateResellerStatus(
+    resellerId: string,
+    dto: { action?: 'approve' | 'reject'; isActive?: boolean; role?: Role },
+    ownerId?: string,
+  ) {
+    const reseller = await this.prisma.reseller.findUnique({
+      where: { id: resellerId },
+      include: { user: true },
+    });
+    if (!reseller) {
+      throw new NotFoundException('Reseller tidak ditemukan');
+    }
+
+    let nextActive = dto.isActive ?? reseller.isActive;
+    let nextRole = dto.role ?? reseller.user.role;
+    let nextApprovedAt = reseller.approvedAt;
+    let nextApprovedBy = reseller.approvedBy;
+
+    if (dto.action === 'approve') {
+      nextActive = true;
+      nextRole = Role.RESELLER;
+      nextApprovedAt = new Date();
+      nextApprovedBy = ownerId ?? reseller.approvedBy;
+    } else if (dto.action === 'reject') {
+      nextActive = false;
+      nextApprovedAt = null;
+      nextApprovedBy = ownerId ?? reseller.approvedBy;
+    }
+
+    const [updatedReseller] = await this.prisma.$transaction([
+      this.prisma.reseller.update({
+        where: { id: resellerId },
+        data: {
+          isActive: nextActive,
+          approvedAt: nextApprovedAt,
+          approvedBy: nextApprovedBy,
+        },
+        include: { user: true },
+      }),
+      this.prisma.user.update({
+        where: { id: reseller.userId },
+        data: {
+          isActive: nextActive,
+          role: nextRole,
+        },
+      }),
+    ]);
+
+    return updatedReseller;
+  }
+
+  async adjustResellerBalance(
+    resellerId: string,
+    dto: { mode: 'add' | 'subtract' | 'set'; amount: number },
+  ) {
+    const amount = Number(dto.amount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw new BadRequestException('Nominal saldo tidak valid');
+    }
+
+    const reseller = await this.prisma.reseller.findUnique({ where: { id: resellerId } });
+    if (!reseller) {
+      throw new NotFoundException('Reseller tidak ditemukan');
+    }
+
+    const current = Number(reseller.balance || 0);
+    let nextBalance = current;
+    if (dto.mode === 'add') nextBalance = current + amount;
+    else if (dto.mode === 'subtract') nextBalance = current - amount;
+    else if (dto.mode === 'set') nextBalance = amount;
+
+    if (nextBalance < 0) {
+      throw new BadRequestException('Saldo reseller tidak boleh negatif');
+    }
+
+    const delta = nextBalance - current;
+    const ops: any[] = [
+      this.prisma.reseller.update({
+        where: { id: resellerId },
+        data: { balance: nextBalance },
+      }),
+    ];
+
+    if (delta !== 0) {
+      ops.push(
+        this.prisma.resellerDeposit.create({
+          data: {
+            resellerId,
+            amount: delta,
+            status: 'SUCCESS',
+          },
+        }),
+      );
+    }
+
+    const [updated] = await this.prisma.$transaction(ops);
+    return updated;
+  }
+
   manageReseller(userId: string, action: 'create' | 'deactivate') {
     if (action === 'create') {
       return this.prisma.user.update({
