@@ -51,7 +51,7 @@ export class ResellersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.RESELLER, Role.OWNER)
   dashboard(@Req() req: any) {
-    return this.resellersService.getDashboard(req.user.id);
+    return this.resellersService.getDashboard(req?.user?.id || req?.user?.sub);
   }
 
   @Post('me/deposit')
@@ -62,7 +62,11 @@ export class ResellersController {
     @Body('amount') amount: number,
     @Body('paymentMethod') paymentMethod?: string,
   ) {
-    return this.resellersService.createFintarDeposit(req.user.id, amount, paymentMethod);
+    return this.resellersService.createFintarDeposit(
+      req?.user?.id || req?.user?.sub,
+      amount,
+      paymentMethod,
+    );
   }
 
   @Post('me/deposit/:id/sync')
