@@ -8,6 +8,11 @@ import { FintarService } from '../fintar/fintar.service';
 import { TransactionsService } from '../transactions/transactions.service';
 import { ResellersService } from '../resellers/resellers.service';
 import { PaymentStatus } from '@prisma/client';
+import {
+  hasPaginationParams,
+  parsePagination,
+  buildPaginatedResponse,
+} from '../../common/utils/pagination';
 
 @Injectable()
 export class PaymentsService {
@@ -20,12 +25,35 @@ export class PaymentsService {
     private readonly resellersService: ResellersService,
   ) {}
 
-  findAll(transactionId?: string) {
-    return this.prisma.payment.findMany({
-      where: { transactionId },
-      include: { transaction: true, verifier: true },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAll(
+    transactionId?: string,
+    query?: { page?: string; limit?: string; status?: string },
+  ) {
+    const where: any = {};
+    if (transactionId) where.transactionId = transactionId;
+    if (query?.status && query.status !== 'ALL') where.status = query.status;
+
+    const include = { transaction: true, verifier: true };
+    if (!hasPaginationParams(query)) {
+      return this.prisma.payment.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.payment.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.payment.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   findOne(id: string) {

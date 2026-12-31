@@ -4,6 +4,7 @@ import {
   Patch,
   Param,
   Body,
+  Query,
   Req,
   UseGuards,
   Post,
@@ -37,8 +38,13 @@ export class UsersController {
 
   @Get()
   @Roles(Role.OWNER, Role.ADMIN)
-  findAll() {
-    return this.usersService.findAll();
+  findAll(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+  ) {
+    return this.usersService.findAll({ page, limit, search, role });
   }
 
   @Get(':id')

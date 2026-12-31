@@ -7,24 +7,65 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { Role } from '@prisma/client';
+import {
+  hasPaginationParams,
+  parsePagination,
+  buildPaginatedResponse,
+} from '../../common/utils/pagination';
 
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll() {
-    return this.prisma.user.findMany({
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        phone: true,
-        role: true,
-        isActive: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAll(query?: {
+    page?: string;
+    limit?: string;
+    search?: string;
+    role?: string;
+  }) {
+    const where: any = {};
+    if (query?.role && query.role !== 'ALL') {
+      where.role = query.role as Role;
+    }
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const select = {
+      id: true,
+      email: true,
+      name: true,
+      phone: true,
+      role: true,
+      isActive: true,
+      createdAt: true,
+    };
+
+    if (!hasPaginationParams(query)) {
+      return this.prisma.user.findMany({
+        where,
+        select,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        select,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   findOne(id: string) {

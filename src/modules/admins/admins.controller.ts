@@ -5,6 +5,7 @@ import {
   Patch,
   Post,
   Body,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -22,8 +23,14 @@ export class AdminsController {
   constructor(private readonly adminsService: AdminsService) {}
 
   @Get('transactions')
-  findAll() {
-    return this.adminsService.findAllTransactions();
+  findAll(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('gameId') gameId?: string,
+  ) {
+    return this.adminsService.findAllTransactions({ page, limit, search, status, gameId });
   }
 
   @Get('transactions/:id')
@@ -42,8 +49,13 @@ export class AdminsController {
   }
 
   @Get('customers')
-  findAllCustomers() {
-    return this.adminsService.findAllCustomers();
+  findAllCustomers(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('isActive') isActive?: string,
+  ) {
+    return this.adminsService.findAllCustomers({ page, limit, search, isActive });
   }
 
   @Patch('customers/:id')
@@ -68,8 +80,11 @@ export class AdminsController {
   }
 
   @Get('complaints')
-  listComplaints() {
-    return this.adminsService.listComplaints();
+  listComplaints(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.adminsService.listComplaints({ page, limit });
   }
 
   @Post('complaints/:id/reply')

@@ -6,6 +6,11 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  hasPaginationParams,
+  parsePagination,
+  buildPaginatedResponse,
+} from '../../common/utils/pagination';
 import { FintarService } from '../fintar/fintar.service';
 import { z } from 'zod';
 
@@ -61,11 +66,44 @@ export class ResellersService {
     };
   }
 
-  findAll() {
-    return this.prisma.reseller.findMany({
-      include: { user: true },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAll(query?: {
+    page?: string;
+    limit?: string;
+    search?: string;
+    isActive?: string;
+  }) {
+    const where: any = {};
+    if (query?.isActive === 'true' || query?.isActive === 'false') {
+      where.isActive = query.isActive === 'true';
+    }
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.user = {
+        OR: [
+          { name: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+        ],
+      };
+    }
+    if (!hasPaginationParams(query)) {
+      return this.prisma.reseller.findMany({
+        where,
+        include: { user: true },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.reseller.findMany({
+        where,
+        include: { user: true },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.reseller.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   findOne(id: string) {

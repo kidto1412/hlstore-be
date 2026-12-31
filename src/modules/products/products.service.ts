@@ -4,6 +4,11 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  hasPaginationParams,
+  parsePagination,
+  buildPaginatedResponse,
+} from '../../common/utils/pagination';
 import { ProductType } from '@prisma/client';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { z } from 'zod';
@@ -30,12 +35,42 @@ export type { CreateProductDto, UpdateProductDto };
 export class ProductsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll(gameId?: string, isActive?: boolean) {
-    return this.prisma.product.findMany({
-      where: { gameId, isActive },
-      include: { game: true },
-      orderBy: { isPopular: 'desc', createdAt: 'desc' },
-    });
+  async findAll(
+    gameId?: string,
+    isActive?: boolean,
+    query?: { page?: string; limit?: string; search?: string },
+  ) {
+    const where: any = {};
+    if (gameId) where.gameId = gameId;
+    if (isActive !== undefined) where.isActive = isActive;
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { supplierProductId: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    if (!hasPaginationParams(query)) {
+      return this.prisma.product.findMany({
+        where,
+        include: { game: true },
+        orderBy: [{ isPopular: 'desc' }, { createdAt: 'desc' }],
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 24, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        include: { game: true },
+        orderBy: [{ isPopular: 'desc' }, { createdAt: 'desc' }],
+        skip,
+        take,
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   findOne(id: string) {

@@ -12,6 +12,7 @@ import { ResellersModule } from './modules/resellers/resellers.module';
 import { AdminsModule } from './modules/admins/admins.module';
 import { OwnersModule } from './modules/owners/owners.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { NewsModule } from './modules/news/news.module';
 import { SeedModule } from './modules/seed/seed.module';
 // Dinonaktifkan sementara — utamakan Tokovoucher API
 // import { DigiflazzModule } from './modules/digiflazz/digiflazz.module';
@@ -37,6 +38,7 @@ import { FintarModule } from './modules/fintar/fintar.module';
     AdminsModule,
     OwnersModule,
     NotificationsModule,
+    NewsModule,
     // DigiflazzModule,
     TokovoucherModule,
     FintarModule,

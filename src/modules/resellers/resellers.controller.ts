@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Body,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -29,8 +30,13 @@ export class ResellersController {
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.OWNER)
-  findAll() {
-    return this.resellersService.findAll();
+  findAll(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('isActive') isActive?: string,
+  ) {
+    return this.resellersService.findAll({ page, limit, search, isActive });
   }
 
   @Get(':id')

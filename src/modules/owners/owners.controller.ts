@@ -5,6 +5,7 @@ import {
   Patch,
   Param,
   Body,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -84,8 +85,13 @@ export class OwnersController {
   }
 
   @Get('resellers')
-  listResellers() {
-    return this.ownersService.listResellers();
+  listResellers(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('isActive') isActive?: string,
+  ) {
+    return this.ownersService.listResellers({ page, limit, search, isActive });
   }
 
   @Patch('resellers/:resellerId/status')

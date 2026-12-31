@@ -5,16 +5,63 @@ import {
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  hasPaginationParams,
+  parsePagination,
+  buildPaginatedResponse,
+} from '../../common/utils/pagination';
 
 @Injectable()
 export class AdminsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAllTransactions() {
-    return this.prisma.transaction.findMany({
-      include: { user: true, game: true, product: true, payments: true },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAllTransactions(query?: {
+    page?: string;
+    limit?: string;
+    search?: string;
+    status?: string;
+    gameId?: string;
+  }) {
+    const where: any = {};
+    if (query?.status && query.status !== 'ALL') {
+      where.status = query.status;
+    }
+    if (query?.gameId && query.gameId !== 'ALL') {
+      where.gameId = query.gameId;
+    }
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { orderNumber: { contains: q, mode: 'insensitive' } },
+        { userGameId: { contains: q, mode: 'insensitive' } },
+        { user: { name: { contains: q, mode: 'insensitive' } } },
+        { user: { email: { contains: q, mode: 'insensitive' } } },
+        { game: { name: { contains: q, mode: 'insensitive' } } },
+        { product: { name: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+
+    const include = { user: true, game: true, product: true, payments: true };
+    if (!hasPaginationParams(query)) {
+      return this.prisma.transaction.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.transaction.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.transaction.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   async findOneTransaction(id: string) {
@@ -95,12 +142,55 @@ export class AdminsService {
     ]);
   }
 
-  findAllCustomers() {
-    return this.prisma.user.findMany({
-      where: { role: 'CUSTOMER' },
-      select: { id: true, email: true, name: true, phone: true, role: true, isActive: true, createdAt: true },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAllCustomers(query?: {
+    page?: string;
+    limit?: string;
+    search?: string;
+    isActive?: string;
+  }) {
+    const where: any = { role: 'CUSTOMER' };
+    if (query?.isActive === 'true' || query?.isActive === 'false') {
+      where.isActive = query.isActive === 'true';
+    }
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const select = {
+      id: true,
+      email: true,
+      name: true,
+      phone: true,
+      role: true,
+      isActive: true,
+      createdAt: true,
+    };
+
+    if (!hasPaginationParams(query)) {
+      return this.prisma.user.findMany({
+        where,
+        select,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        select,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   async updateCustomer(
@@ -179,14 +269,32 @@ export class AdminsService {
     });
   }
 
-  async listComplaints() {
-    return this.prisma.auditLog.findMany({
-      where: { entity: 'Complaint' },
-      include: {
-        user: { select: { id: true, name: true, email: true, phone: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+  async listComplaints(query?: { page?: string; limit?: string }) {
+    const where = { entity: 'Complaint' };
+    const include = {
+      user: { select: { id: true, name: true, email: true, phone: true } },
+    };
+
+    if (!hasPaginationParams(query)) {
+      return this.prisma.auditLog.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   async replyComplaint(

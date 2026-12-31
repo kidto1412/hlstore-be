@@ -30,16 +30,28 @@ export class TransactionsController {
   }
 
   @Get()
-  findAll(@Req() req: any, @Query('userId') userId?: string, @Query('role') role?: string) {
+  findAll(
+    @Req() req: any,
+    @Query('userId') userId?: string,
+    @Query('role') role?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('gameId') gameId?: string,
+  ) {
     const userRole = req?.user?.role;
     const currentUserId = req?.user?.id || req?.user?.sub;
+    const query = { page, limit, search, status, gameId };
     if (userRole === Role.OWNER || userRole === Role.ADMIN) {
-      return this.transactionsService.findAll(userId, role);
+      return this.transactionsService.findAll(userId, role, query);
     }
     if (!currentUserId) {
-      return [];
+      return page !== undefined || limit !== undefined
+        ? { items: [], pagination: { page: 1, limit: Number(limit) || 20, total: 0, totalPages: 1 } }
+        : [];
     }
-    return this.transactionsService.findAll(currentUserId, 'CUSTOMER');
+    return this.transactionsService.findAll(currentUserId, 'CUSTOMER', query);
   }
 
   @Public()

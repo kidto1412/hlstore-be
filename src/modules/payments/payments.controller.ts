@@ -4,6 +4,7 @@ import {
   Param,
   Post,
   Body,
+  Query,
   Headers,
   Req,
   UseGuards,
@@ -23,8 +24,14 @@ export class PaymentsController {
   @Get()
   @UseGuards(RolesGuard)
   @Roles(Role.OWNER, Role.ADMIN)
-  findAll(@Body('transactionId') transactionId?: string) {
-    return this.paymentsService.findAll(transactionId);
+  findAll(
+    @Query('transactionId') queryTxId?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('status') status?: string,
+    @Body('transactionId') bodyTxId?: string,
+  ) {
+    return this.paymentsService.findAll(queryTxId || bodyTxId, { page, limit, status });
   }
 
   @Get(':id')

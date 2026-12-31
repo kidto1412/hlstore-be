@@ -7,6 +7,11 @@ import {
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { Role } from '@prisma/client';
+import {
+  hasPaginationParams,
+  parsePagination,
+  buildPaginatedResponse,
+} from '../../common/utils/pagination';
 
 @Injectable()
 export class OwnersService {
@@ -163,26 +168,64 @@ export class OwnersService {
     });
   }
 
-  listResellers() {
-    return this.prisma.reseller.findMany({
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            role: true,
-            isActive: true,
-          },
-        },
-        resellerDeposits: {
-          orderBy: { createdAt: 'desc' },
-          take: 5,
+  async listResellers(query?: {
+    page?: string;
+    limit?: string;
+    search?: string;
+    isActive?: string;
+  }) {
+    const where: any = {};
+    if (query?.isActive === 'true' || query?.isActive === 'false') {
+      where.isActive = query.isActive === 'true';
+    }
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.user = {
+        OR: [
+          { name: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { phone: { contains: q, mode: 'insensitive' } },
+        ],
+      };
+    }
+
+    const include = {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          role: true,
+          isActive: true,
         },
       },
-      orderBy: { createdAt: 'desc' },
-    });
+      resellerDeposits: {
+        orderBy: { createdAt: 'desc' as const },
+        take: 5,
+      },
+    };
+
+    if (!hasPaginationParams(query)) {
+      return this.prisma.reseller.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const { page, limit, skip, take } = parsePagination(query, 20, 100);
+    const [items, total] = await Promise.all([
+      this.prisma.reseller.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.reseller.count({ where }),
+    ]);
+    return buildPaginatedResponse(items, total, page, limit);
   }
 
   async updateResellerStatus(

@@ -24,9 +24,15 @@ export class ProductsController {
 
   @Public()
   @Get()
-  findAll(@Query('gameId') gameId?: string, @Query('isActive') isActive?: string) {
+  findAll(
+    @Query('gameId') gameId?: string,
+    @Query('isActive') isActive?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+  ) {
     const activeFilter = isActive === undefined ? undefined : isActive === 'true';
-    return this.productsService.findAll(gameId, activeFilter);
+    return this.productsService.findAll(gameId, activeFilter, { page, limit, search });
   }
 
   @Public()
