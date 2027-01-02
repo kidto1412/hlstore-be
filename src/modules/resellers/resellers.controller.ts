@@ -39,20 +39,6 @@ export class ResellersController {
     return this.resellersService.findAll({ page, limit, search, isActive });
   }
 
-  @Get(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.OWNER)
-  findOne(@Param('id') id: string) {
-    return this.resellersService.findOne(id);
-  }
-
-  @Post(':id/deposit')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.OWNER)
-  deposit(@Param('id') id: string, @Body('amount') amount: number) {
-    return this.resellersService.deposit(id, amount);
-  }
-
   @Get('me/dashboard')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.RESELLER, Role.OWNER)
@@ -80,5 +66,19 @@ export class ResellersController {
   @Roles(Role.RESELLER, Role.OWNER)
   syncSelfDeposit(@Param('id') id: string) {
     return this.resellersService.syncFintarDeposit(id);
+  }
+
+  @Get(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.OWNER)
+  findOne(@Param('id') id: string) {
+    return this.resellersService.findOne(id);
+  }
+
+  @Post(':id/deposit')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.OWNER)
+  deposit(@Param('id') id: string, @Body('amount') amount: number) {
+    return this.resellersService.deposit(id, amount);
   }
 }
