@@ -5,7 +5,7 @@ import { createHash } from 'crypto';
 import * as https from 'https';
 import { IncomingMessage } from 'http';
 import { PrismaService } from '../prisma/prisma.service';
-import { TokovoucherTransaksiDto } from './dto/tokovoucher.dto';
+import { TokovoucherTransaksiDto, TokovoucherDepositDto } from './dto/tokovoucher.dto';
 
 interface CacheEntry {
   data: any;
@@ -70,6 +70,33 @@ export class TokovoucherService {
       member_code: this.memberCode,
       signature: this.getDefaultSignature(),
     });
+  }
+
+  /**
+   * Buat tiket deposit saldo supplier Tokovoucher (docs.tokovoucher.net):
+   * GET https://api.tokovoucher.net/v1/deposit?member_code=...&secret=...&nominal=...&kode=...
+   */
+  async createDeposit(dto: TokovoucherDepositDto) {
+    if (!this.memberCode || !this.secretKey) {
+      throw new BadGatewayException(
+        'Konfigurasi Tokovoucher (TOKOVOUCHER_MEMBER_CODE / TOKOVOUCHER_SECRET_KEY) belum diset',
+      );
+    }
+
+    const res = await this.getFromTokovoucher('/v1/deposit', {
+      member_code: this.memberCode,
+      secret: this.secretKey,
+      nominal: String(dto.nominal),
+      kode: dto.kode.trim(),
+    });
+
+    if (res?.status === 0 || !res?.data) {
+      throw new BadGatewayException(
+        res?.error_msg || res?.message || 'Gagal membuat tiket deposit Tokovoucher',
+      );
+    }
+
+    return res;
   }
 
   /**

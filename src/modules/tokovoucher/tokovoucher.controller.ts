@@ -19,6 +19,8 @@ import {
   TokovoucherTransaksiSchema,
   TokovoucherTransaksiDto,
   TokovoucherStatusQuerySchema,
+  TokovoucherDepositSchema,
+  TokovoucherDepositDto,
 } from './dto/tokovoucher.dto';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { Public } from '../../common/decorators/public.decorator';
@@ -35,6 +37,19 @@ export class TokovoucherController {
   @Get('member')
   async getMemberInfo() {
     return this.tokovoucherService.getMemberInfo();
+  }
+
+  /**
+   * Buat tiket deposit saldo supplier Tokovoucher (/v1/deposit).
+   * Khusus Owner.
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.OWNER)
+  @Post('deposit')
+  async createDeposit(
+    @Body(new ZodValidationPipe(TokovoucherDepositSchema)) dto: TokovoucherDepositDto,
+  ) {
+    return this.tokovoucherService.createDeposit(dto);
   }
 
   /**

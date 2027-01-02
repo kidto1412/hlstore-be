@@ -31,6 +31,16 @@ export const TokovoucherStatusQuerySchema = z.object({
   ref_id: z.string().min(1, 'ref_id wajib diisi'),
 });
 
+export const TokovoucherDepositSchema = z.object({
+  nominal: z.coerce
+    .number()
+    .int('Nominal harus berupa bilangan bulat')
+    .min(10000, 'Minimal deposit Tokovoucher adalah Rp 10.000'),
+  kode: z.string().trim().min(1, 'Kode metode pembayaran wajib diisi'),
+});
+
+export type TokovoucherDepositDto = z.infer<typeof TokovoucherDepositSchema>;
+
 export interface TokovoucherProduct {
   id: number;
   code: string;
